@@ -754,6 +754,65 @@ class ProgressDeadlineTests(unittest.TestCase):
             self.assertEqual(check.main(["x y", "--deadline", "0"]), 2)
 
 
+class RateLimitAndCacheTests(unittest.TestCase):
+    def test_reset_header_becomes_wait_seconds(self):
+        reset = str(int(check.time.time()) + 30)
+        error = http_error(403, b'{"message":"API rate limit exceeded"}', {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": reset})
+        with mock.patch.object(check.urllib.request, "urlopen", side_effect=error):
+            with self.assertRaises(check.FetchError) as caught:
+                check.http_get_json("https://api.github.com/search/repositories?q=x")
+        self.assertEqual(caught.exception.kind, "rate_limited")
+        self.assertTrue(25 <= caught.exception.wait_seconds <= 31)
+
+    def test_github_backs_off_once_then_retries(self):
+        calls = []
+
+        def github(keyword, *args, **kwargs):
+            calls.append(keyword)
+            if len(calls) == 1:
+                query = failed_query("rate_limited", "github", keyword, "HTTP 403 rate limited")
+                query["retry_wait"] = 12
+                return query
+            return fake_github(keyword)
+
+        sleeps = []
+        with FakeProviders(github=github), mock.patch.object(check.time, "sleep", sleeps.append):
+            report = check.build_report("AI receipt tracker", ["receipt tracker", "receipt"], lang="en", timeout=5)
+        self.assertEqual(sleeps, [13])
+        self.assertEqual(calls, ["receipt tracker", "receipt tracker", "receipt"])
+        self.assertEqual(report["sources"]["github"]["status"], "ok")
+
+    def test_github_does_not_wait_longer_than_the_cap_or_twice(self):
+        def github(keyword, *args, **kwargs):
+            query = failed_query("rate_limited", "github", keyword, "HTTP 403 rate limited")
+            query["retry_wait"] = 600
+            return query
+
+        sleeps = []
+        with FakeProviders(github=github), mock.patch.object(check.time, "sleep", sleeps.append):
+            report = check.build_report("AI receipt tracker", ["receipt tracker", "receipt"], lang="en", timeout=5)
+        self.assertEqual(sleeps, [])
+        self.assertIn("not sent", report["sources"]["github"]["queries"][1]["error"])
+
+    def test_cache_serves_a_second_identical_request(self):
+        import tempfile
+
+        payload = {"total_count": 1, "items": []}
+        response = mock.MagicMock()
+        response.__enter__.return_value = response
+        response.read.return_value = json.dumps(payload).encode("utf-8")
+        response.headers.get_content_charset.return_value = "utf-8"
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(check.CACHE, {"dir": folder, "hits": 0}):
+            with mock.patch.object(check.urllib.request, "urlopen", return_value=response) as opened:
+                self.assertEqual(check.http_get_json("https://example.test/a"), payload)
+                self.assertEqual(check.http_get_json("https://example.test/a"), payload)
+            self.assertEqual(opened.call_count, 1)
+            self.assertEqual(check.CACHE["hits"], 1)
+
+    def test_cache_is_off_by_default(self):
+        self.assertIsNone(check.CACHE["dir"])
+
+
 class ScopeTests(unittest.TestCase):
     def test_modifier_left_out_of_the_search_puts_the_niche_on_hold(self):
         def github(keyword, *args, **kwargs):
@@ -1178,7 +1237,7 @@ class CompatibilityTests(unittest.TestCase):
                 modules.add(node.module.split(".")[0])
         allowed = {
             "__future__", "argparse", "http", "json", "math", "os", "re", "socket", "sys",
-            "time", "unicodedata", "urllib", "datetime",
+            "time", "unicodedata", "urllib", "datetime", "hashlib",
         }
         self.assertEqual(modules - allowed, set())
 

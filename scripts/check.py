@@ -21,6 +21,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import http.client
 import json
 import math
@@ -47,6 +48,11 @@ ITUNES_ENDPOINT = "https://itunes.apple.com/search"
 NPM_SEARCH_ENDPOINT = "https://registry.npmjs.org/-/v1/search"
 NPM_PACKAGE_ENDPOINT = "https://registry.npmjs.org/%s"
 PYPI_ENDPOINT = "https://pypi.org/pypi/%s/json"
+
+# GitHub's search limit resets every minute; one wait up to this long is worth it.
+GITHUB_MAX_BACKOFF = 65.0
+# Optional on-disk response cache (--cache-dir). Off unless a directory is given.
+CACHE = {"dir": None, "ttl": 900, "hits": 0}
 
 DEFAULT_TIMEOUT = 10.0
 DEFAULT_LIMIT = 5
@@ -344,12 +350,14 @@ def slugify(text: str) -> str:
 class FetchError(Exception):
     """A retrieval failure the report must surface instead of hiding."""
 
-    def __init__(self, kind, message, http_status=None, retry_after=None):
+    def __init__(self, kind, message, http_status=None, retry_after=None, wait_seconds=None):
         Exception.__init__(self, message)
         self.kind = kind
         self.message = message
         self.http_status = http_status
         self.retry_after = retry_after
+        # Seconds until the API says a retry can succeed (Retry-After or rate-limit reset).
+        self.wait_seconds = wait_seconds
 
 
 def _now_iso() -> str:
@@ -377,8 +385,48 @@ def _detail_suffix(detail: str) -> str:
     return " - %s" % clip(detail, 160)
 
 
+def _cache_path(url: str):
+    if not CACHE["dir"]:
+        return None
+    return os.path.join(CACHE["dir"], hashlib.sha256(url.encode("utf-8")).hexdigest() + ".json")
+
+
+def _cache_read(url: str):
+    path = _cache_path(url)
+    try:
+        if path and time.time() - os.path.getmtime(path) <= CACHE["ttl"]:
+            with open(path, encoding="utf-8") as handle:
+                payload = json.load(handle)
+            CACHE["hits"] += 1
+            return payload
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _cache_write(url: str, payload):
+    path = _cache_path(url)
+    if not path:
+        return
+    try:
+        os.makedirs(CACHE["dir"], exist_ok=True)
+        temp = path + ".tmp"
+        with open(temp, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False)
+        os.replace(temp, path)
+    except OSError:
+        pass  # a cache that cannot be written must not fail the run
+
+
 def http_get_json(url: str, timeout: float = DEFAULT_TIMEOUT, headers=None, retries: int = 1):
-    """GET a URL and decode JSON, raising FetchError with a precise kind."""
+    """GET a URL and decode JSON, raising FetchError with a precise kind.
+
+    With CACHE["dir"] set, a successful answer younger than CACHE["ttl"]
+    seconds is served from disk instead of the network.
+    """
+    cached = _cache_read(url)
+    if cached is not None:
+        return cached
     request_headers = {"User-Agent": USER_AGENT, "Accept": "application/json, text/plain;q=0.5"}
     if headers:
         request_headers.update(headers)
@@ -392,9 +440,11 @@ def http_get_json(url: str, timeout: float = DEFAULT_TIMEOUT, headers=None, retr
                 charset = response.headers.get_content_charset() or "utf-8"
                 text = raw.decode(charset, "replace")
             try:
-                return json.loads(text)
+                payload = json.loads(text)
             except ValueError as exc:
                 raise FetchError("bad_response", "endpoint returned non-JSON content (%s)" % exc)
+            _cache_write(url, payload)
+            return payload
         except urllib.error.HTTPError as exc:
             status = exc.code
             retry_after = None
@@ -419,10 +469,12 @@ def http_get_json(url: str, timeout: float = DEFAULT_TIMEOUT, headers=None, retr
                     time.sleep(wait)
                     continue
                 hint = ""
+                reset = exc.headers.get("X-RateLimit-Reset") if exc.headers is not None else None
+                if wait is None and reset and reset.isdigit():
+                    wait = max(0.0, int(reset) - time.time())
                 if retry_after:
                     hint = " (retry after %ss)" % retry_after
                 elif remaining == "0" or secondary:
-                    reset = exc.headers.get("X-RateLimit-Reset") if exc.headers is not None else None
                     hint = " (rate limit exhausted; wait"
                     if reset and reset.isdigit():
                         hint += " until %s" % datetime.fromtimestamp(int(reset), timezone.utc).strftime("%H:%M:%SZ")
@@ -432,6 +484,7 @@ def http_get_json(url: str, timeout: float = DEFAULT_TIMEOUT, headers=None, retr
                     "HTTP %d rate limited%s%s" % (status, hint, _detail_suffix(detail)),
                     status,
                     retry_after,
+                    wait,
                 )
             if status == 403:
                 raise FetchError(
@@ -513,6 +566,8 @@ def _mark_failure(query, exc: FetchError):
     query["error"] = exc.message
     query["http_status"] = exc.http_status
     query["retrieved_at"] = _now_iso()
+    if exc.wait_seconds is not None:
+        query["retry_wait"] = round(exc.wait_seconds, 1)
     return query
 
 
@@ -1546,10 +1601,10 @@ def _build_warnings(sources, facts, primary, candidates, dev_mode, lang="en", au
                         ko,
                         "Authenticated GitHub search allows 30 requests per minute; wait for the reset and re-run."
                         if authenticated
-                        else "Unauthenticated GitHub search allows 10 requests per minute: set GITHUB_TOKEN to raise it to 30.",
+                        else "Unauthenticated GitHub search allows 10 requests per minute: set GITHUB_TOKEN to raise it to 30, or wait a minute and re-run with --cache-dir so answers that already worked are not fetched again.",
                         "인증된 GitHub 검색은 분당 30회까지입니다. 초기화 시각 뒤에 다시 실행하세요."
                         if authenticated
-                        else "인증 없는 GitHub 검색은 분당 10회까지입니다. GITHUB_TOKEN을 설정하면 30회로 늘어납니다.",
+                        else "인증 없는 GitHub 검색은 분당 10회까지입니다. GITHUB_TOKEN을 설정하면 30회로 늘어나고, 1분 뒤 --cache-dir를 붙여 다시 실행하면 이미 받은 응답은 다시 가져오지 않습니다.",
                     )
                 )
         if _rollup(queries) == "partial":
@@ -1750,6 +1805,7 @@ def build_report(
 
     github_token = github_token if github_token is not None else os.environ.get("GITHUB_TOKEN")
     gh_queries = []
+    backed_off = False
     for kw in candidates:
         if any(query.get("status") == "rate_limited" for query in gh_queries):
             # Every further call would fail the same way and push the reset back.
@@ -1759,7 +1815,23 @@ def build_report(
             skipped["retrieved_at"] = _now_iso()
             gh_queries.append(skipped)
             continue
-        gh_queries.append(call("github", github_query, kw, limit, github_token))
+        result = call("github", github_query, kw, limit, github_token)
+        wait = result.get("retry_wait")
+        left = remaining()
+        if (
+            result.get("status") == "rate_limited"
+            and not backed_off
+            and wait is not None
+            and wait <= GITHUB_MAX_BACKOFF
+            and (left is None or left > wait + 2)
+        ):
+            # One wait for the reset the API announced, then one retry; never a loop.
+            backed_off = True
+            say("GitHub rate limited; waiting %ds for the reset, then retrying once" % int(math.ceil(wait)))
+            time.sleep(wait + 1)
+            result = call("github", github_query, kw, limit, github_token)
+            result["after_backoff"] = True
+        gh_queries.append(result)
 
     def pick_baseline():
         """First multi-word query that actually returned matches.
@@ -1833,6 +1905,15 @@ def build_report(
 
     scope = judged_scope(idea, primary, candidates, gh_queries + hn_queries + ios_queries)
     warnings = _build_warnings(sources, facts, primary, candidates, dev_mode, lang, bool(github_token))
+    if CACHE["hits"]:
+        warnings.insert(
+            0,
+            _t(
+                lang == "ko",
+                "%d answer(s) came from the --cache-dir cache and can be up to %d minutes old." % (CACHE["hits"], CACHE["ttl"] // 60),
+                "응답 %d건은 --cache-dir 캐시에서 왔으며 최대 %d분 전 자료일 수 있습니다." % (CACHE["hits"], CACHE["ttl"] // 60),
+            ),
+        )
     if not_sent:
         warnings.insert(
             0,
@@ -1865,6 +1946,7 @@ def build_report(
             "limit": limit,
             "deadline": deadline,
             "elapsed_seconds": round(time.monotonic() - started, 1),
+            "cache_hits": CACHE["hits"],
             "partial": bool(not_sent),
         },
         "baseline": {
@@ -2810,6 +2892,10 @@ def parse_args(argv):
         default=None,
         help="Total seconds for the whole run. Requests that would start later are skipped and the report is built from what answered.",
     )
+    parser.add_argument(
+        "--cache-dir",
+        help="Reuse successful API answers younger than 15 minutes from this directory (off by default). Helps re-runs stay under GitHub's limit.",
+    )
     parser.add_argument("--dev", dest="dev", action="store_true", default=None, help="Force npm/PyPI name checks.")
     parser.add_argument(
         "--no-dev", dest="dev", action="store_false", help="Skip npm/PyPI checks even if the idea looks technical."
@@ -2853,6 +2939,8 @@ def main(argv=None):
         _emit("error: --deadline must be greater than 0\n", sys.stderr)
         return 2
 
+    CACHE["dir"] = os.path.expanduser(args.cache_dir) if args.cache_dir else None
+    CACHE["hits"] = 0
     try:
         report = build_report(
             idea,
