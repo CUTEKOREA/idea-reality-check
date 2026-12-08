@@ -1,0 +1,278 @@
+{
+  "about": "Real ideas the extractor and the verdict must not get wrong. Offline checks (keywords, first phrase, dev mode) are deterministic. Live checks (baseline, tier) hit the free APIs; tier_any lists every tier a sane market reading allows, so a drift inside that band is fine and a drift outside it is a misjudgment.",
+  "cases": [
+    {
+      "id": "en-consumer-red",
+      "idea": "AI receipt tracker for freelancers",
+      "lang": "en",
+      "first": "receipt tracker",
+      "must_include": [
+        "receipt tracker"
+      ],
+      "must_not_include": [
+        "tracker freelancers",
+        "ai receipt"
+      ],
+      "dev": false,
+      "tier_any": [
+        "CROWDED",
+        "RED OCEAN"
+      ]
+    },
+    {
+      "id": "en-red-classic",
+      "idea": "todo list app with reminders",
+      "lang": "en",
+      "first": "todo list",
+      "must_include": [
+        "todo list"
+      ],
+      "must_not_include": [
+        "list reminders",
+        "app reminders"
+      ],
+      "dev": false,
+      "tier_any": [
+        "CROWDED",
+        "RED OCEAN"
+      ]
+    },
+    {
+      "id": "en-devtool",
+      "idea": "CLI that parses bank statements into CSV",
+      "lang": "en",
+      "first": "bank statements",
+      "must_include": [
+        "bank statements"
+      ],
+      "must_not_include": [
+        "cli parses",
+        "parses bank",
+        "statements csv"
+      ],
+      "dev": true,
+      "tier_any": [
+        "FILLING UP",
+        "CROWDED",
+        "RED OCEAN"
+      ]
+    },
+    {
+      "id": "en-b2b",
+      "idea": "B2B invoice OCR for small shops",
+      "lang": "en",
+      "first": "invoice ocr",
+      "must_include": [
+        "invoice ocr",
+        "small shops"
+      ],
+      "must_not_include": [
+        "b2b invoice",
+        "ocr small"
+      ],
+      "dev": false,
+      "tier_any": [
+        "FILLING UP",
+        "CROWDED",
+        "RED OCEAN"
+      ]
+    },
+    {
+      "id": "en-niche-blue",
+      "idea": "longline bycatch logbook for tuna vessels",
+      "lang": "en",
+      "first": "longline bycatch",
+      "must_include": [
+        "bycatch logbook"
+      ],
+      "must_not_include": [
+        "logbook tuna"
+      ],
+      "dev": false,
+      "tier_any": [
+        "BLUE OCEAN",
+        "FILLING UP"
+      ]
+    },
+    {
+      "id": "ko-head-final",
+      "idea": "동네 카페 재고 관리 앱",
+      "lang": "ko",
+      "first": "재고 관리",
+      "must_include": [
+        "재고 관리"
+      ],
+      "must_not_include": [
+        "관리 앱"
+      ],
+      "dev": false,
+      "tier_any": [
+        "FILLING UP",
+        "CROWDED",
+        "RED OCEAN"
+      ]
+    },
+    {
+      "id": "ko-particles",
+      "idea": "프리랜서를 위한 영수증 관리 앱",
+      "lang": "ko",
+      "first": "영수증 관리",
+      "must_include": [
+        "영수증 관리",
+        "프리랜서"
+      ],
+      "must_not_include": [
+        "프리랜서 영수증",
+        "프리랜서를"
+      ],
+      "dev": false,
+      "tier_any": [
+        "FILLING UP",
+        "CROWDED",
+        "RED OCEAN"
+      ]
+    },
+    {
+      "id": "ko-verb-forms",
+      "idea": "혼자 사는 직장인을 위한 반찬 구독 서비스",
+      "lang": "ko",
+      "first": "반찬 구독",
+      "must_include": [
+        "반찬 구독",
+        "직장인"
+      ],
+      "must_not_include": [
+        "혼자 사는",
+        "사는 직장인",
+        "직장인 반찬",
+        "직장인을",
+        "사는"
+      ],
+      "dev": false,
+      "tier_any": [
+        "BLUE OCEAN",
+        "FILLING UP",
+        "CROWDED",
+        "RED OCEAN"
+      ]
+    },
+    {
+      "id": "ko-long-particle",
+      "idea": "프리랜서에게서 받은 견적서를 비교하는 도구",
+      "lang": "ko",
+      "first": "견적서 비교",
+      "must_include": [
+        "견적서 비교",
+        "프리랜서"
+      ],
+      "must_not_include": [
+        "프리랜서에게서",
+        "받은 견적서",
+        "비교하",
+        "받은"
+      ],
+      "dev": false,
+      "tier_any": [
+        "BLUE OCEAN",
+        "FILLING UP",
+        "CROWDED",
+        "RED OCEAN"
+      ]
+    },
+    {
+      "id": "ko-batchim",
+      "idea": "전문가 번역가 매칭 플랫폼",
+      "lang": "ko",
+      "first": "번역가 매칭",
+      "must_include": [
+        "번역가 매칭",
+        "전문가"
+      ],
+      "must_not_include": [
+        "전문",
+        "번역",
+        "전문 번역"
+      ],
+      "dev": false,
+      "tier_any": [
+        "BLUE OCEAN",
+        "FILLING UP",
+        "CROWDED",
+        "RED OCEAN"
+      ]
+    },
+    {
+      "id": "mixed-b2b-saas",
+      "idea": "AI 기반 회의록 요약 SaaS",
+      "lang": "ko",
+      "first": "회의록 요약",
+      "must_include": [
+        "회의록 요약"
+      ],
+      "must_not_include": [
+        "요약 saas",
+        "saas",
+        "기반"
+      ],
+      "dev": false,
+      "tier_any": [
+        "BLUE OCEAN",
+        "FILLING UP",
+        "CROWDED",
+        "RED OCEAN"
+      ]
+    },
+    {
+      "id": "ko-noun-exception",
+      "idea": "고양이 사료 정기배송",
+      "lang": "ko",
+      "first": "사료 정기배송",
+      "must_include": [
+        "고양이 사료",
+        "고양이"
+      ],
+      "must_not_include": [
+        "고양 사료",
+        "고양"
+      ],
+      "dev": false,
+      "tier_any": [
+        "BLUE OCEAN",
+        "FILLING UP",
+        "CROWDED",
+        "RED OCEAN"
+      ]
+    },
+    {
+      "id": "ko-generic-head",
+      "idea": "동네 분식집 운영 관리 앱",
+      "lang": "ko",
+      "first": "분식집 운영",
+      "must_include": [
+        "분식집 운영"
+      ],
+      "must_not_include": [],
+      "dev": false,
+      "tier_any": [
+        "BLUE OCEAN",
+        "FILLING UP",
+        "CROWDED"
+      ]
+    },
+    {
+      "id": "ko-lookup-head",
+      "idea": "시장 경매 단가 확인 앱",
+      "lang": "ko",
+      "first": "경매 단가",
+      "must_include": [
+        "경매 단가"
+      ],
+      "must_not_include": [],
+      "dev": false,
+      "tier_any": [
+        "BLUE OCEAN",
+        "FILLING UP"
+      ]
+    }
+  ]
+}
