@@ -1,7 +1,7 @@
 {
   "tool": "idea-reality-check",
-  "version": "1.1.0",
-  "generated_at": "2026-12-08T14:37:43Z",
+  "version": "1.2.0",
+  "generated_at": "2026-12-08T23:35:33Z",
   "input": {
     "idea": "AI receipt tracker for freelancers",
     "lang": "en",
@@ -13,35 +13,51 @@
     "dev_mode": false,
     "dev_reason": "no developer-surface keywords found (use --dev to force a package check)",
     "timeout": 10.0,
-    "limit": 5
+    "limit": 5,
+    "deadline": null,
+    "elapsed_seconds": 4.6,
+    "cache_hits": 0,
+    "partial": false
   },
   "baseline": {
     "keyword": "receipt tracker",
     "rule": "first multi-word query that returned GitHub matches (Korean phrases: first in extraction order)"
   },
+  "scope": {
+    "judged": "receipt tracker",
+    "left_out": [
+      "freelancers"
+    ],
+    "niche_rows": 3,
+    "niche_on_hold": false
+  },
   "verdict": {
-    "saturation_tier": "RED OCEAN",
-    "saturation_score": 75.9,
-    "reality_signal": 52,
+    "saturation_tier": "CROWDED",
+    "saturation_score": 72.4,
+    "reality_signal": 59,
     "duplicate_likelihood": "high",
     "confidence": "high",
+    "coverage": {
+      "saturation": 1.0,
+      "reality": 0.82
+    },
     "components": {
       "saturation": [
         {
           "name": "GitHub breadth",
-          "weight": 0.26,
-          "value": 0.7989,
-          "raw": 901,
+          "weight": 0.22,
+          "value": 0.7979,
+          "raw": 893,
           "unit": "repos",
           "basis_key": "gh_total"
         },
         {
-          "name": "GitHub depth",
-          "weight": 0.2,
-          "value": 0.5112,
-          "raw": 157,
-          "unit": "stars",
-          "basis_key": "gh_stars"
+          "name": "GitHub established repos",
+          "weight": 0.14,
+          "value": 0.0,
+          "raw": 0,
+          "unit": "repos_est",
+          "basis_key": "gh_established"
         },
         {
           "name": "Hacker News volume",
@@ -53,35 +69,35 @@
         },
         {
           "name": "App Store presence",
-          "weight": 0.16,
+          "weight": 0.2,
           "value": 1.0,
           "raw": 18,
-          "unit": "apps",
-          "basis_key": "ios_count"
+          "unit": "apps_rel",
+          "basis_key": "ios_relevant"
         },
         {
-          "name": "App Store traction",
-          "weight": 0.24,
+          "name": "App Store established apps",
+          "weight": 0.3,
           "value": 1.0,
-          "raw": 282828,
-          "unit": "ratings",
-          "basis_key": "ios_ratings"
+          "raw": 11,
+          "unit": "apps_est",
+          "basis_key": "ios_established"
         }
       ],
       "reality": [
         {
           "name": "GitHub traction",
           "weight": 0.22,
-          "value": 0.5112,
-          "raw": 157,
+          "value": 0.4462,
+          "raw": 82,
           "unit": "stars",
           "basis_key": "gh_stars"
         },
         {
           "name": "GitHub momentum",
           "weight": 0.22,
-          "value": 0.6,
-          "raw": 0.6,
+          "value": 0.5,
+          "raw": 0.5,
           "unit": "ratio",
           "basis_key": "gh_pushed"
         },
@@ -104,30 +120,30 @@
         {
           "name": "Monetization evidence",
           "weight": 0.18,
-          "value": 0.0,
+          "value": null,
           "raw": 0,
           "unit": "paid",
-          "basis_key": "ios_paid"
+          "basis_key": "ios_paid",
+          "status": "unmeasurable"
         }
       ]
     },
     "components_used": {
       "saturation": [
         "GitHub breadth",
-        "GitHub depth",
+        "GitHub established repos",
         "Hacker News volume",
         "App Store presence",
-        "App Store traction"
+        "App Store established apps"
       ],
       "reality": [
         "GitHub traction",
         "GitHub momentum",
         "Hacker News engagement",
-        "App Store traction",
-        "Monetization evidence"
+        "App Store traction"
       ]
     },
-    "summary": "\"receipt tracker\" is saturated: many active, well-trafficked products compete for the same need. A generic entrant has low odds - compete on a specific niche, price, or workflow.",
+    "summary": "\"receipt tracker\" is already well populated: established products with real usage are in place. A plain clone loses; a sharp wedge is required.",
     "sources_ok": [
       "github",
       "hackernews",
@@ -139,19 +155,19 @@
     "saturation": [
       {
         "name": "GitHub breadth",
-        "weight": 0.26,
-        "value": 0.7989,
-        "raw": 901,
+        "weight": 0.22,
+        "value": 0.7979,
+        "raw": 893,
         "unit": "repos",
         "basis_key": "gh_total"
       },
       {
-        "name": "GitHub depth",
-        "weight": 0.2,
-        "value": 0.5112,
-        "raw": 157,
-        "unit": "stars",
-        "basis_key": "gh_stars"
+        "name": "GitHub established repos",
+        "weight": 0.14,
+        "value": 0.0,
+        "raw": 0,
+        "unit": "repos_est",
+        "basis_key": "gh_established"
       },
       {
         "name": "Hacker News volume",
@@ -163,35 +179,35 @@
       },
       {
         "name": "App Store presence",
-        "weight": 0.16,
+        "weight": 0.2,
         "value": 1.0,
         "raw": 18,
-        "unit": "apps",
-        "basis_key": "ios_count"
+        "unit": "apps_rel",
+        "basis_key": "ios_relevant"
       },
       {
-        "name": "App Store traction",
-        "weight": 0.24,
+        "name": "App Store established apps",
+        "weight": 0.3,
         "value": 1.0,
-        "raw": 282828,
-        "unit": "ratings",
-        "basis_key": "ios_ratings"
+        "raw": 11,
+        "unit": "apps_est",
+        "basis_key": "ios_established"
       }
     ],
     "reality": [
       {
         "name": "GitHub traction",
         "weight": 0.22,
-        "value": 0.5112,
-        "raw": 157,
+        "value": 0.4462,
+        "raw": 82,
         "unit": "stars",
         "basis_key": "gh_stars"
       },
       {
         "name": "GitHub momentum",
         "weight": 0.22,
-        "value": 0.6,
-        "raw": 0.6,
+        "value": 0.5,
+        "raw": 0.5,
         "unit": "ratio",
         "basis_key": "gh_pushed"
       },
@@ -214,28 +230,36 @@
       {
         "name": "Monetization evidence",
         "weight": 0.18,
-        "value": 0.0,
+        "value": null,
         "raw": 0,
         "unit": "paid",
-        "basis_key": "ios_paid"
+        "basis_key": "ios_paid",
+        "status": "unmeasurable"
       }
     ]
   },
   "facts": {
     "baseline_keyword": "receipt tracker",
-    "github_total": 901,
-    "github_top_stars": 157,
-    "github_recent_ratio": 0.6,
-    "github_direct_matches": 4,
+    "github_total": 893,
+    "github_top_stars": 82,
+    "github_recent_ratio": 0.5,
+    "github_direct_matches": 3,
     "github_returned": 5,
+    "github_excluded_unrelated": 1,
+    "github_established": 0,
     "hn_total": 4,
     "hn_max_engagement": 11,
     "hn_recent_share": 0.75,
     "hn_returned": 4,
+    "hn_excluded_unrelated": 0,
     "ios_app_count": 18,
     "ios_max_ratings": 282828,
     "ios_paid_apps": 0,
     "ios_rated_apps": 15,
+    "ios_excluded_unrelated": 0,
+    "ios_returned": 18,
+    "ios_relevant_apps": 18,
+    "ios_established_apps": 11,
     "npm_total": null,
     "package_names": []
   },
@@ -247,11 +271,11 @@
         {
           "source": "github",
           "keyword": "receipt tracker",
-          "endpoint": "https://api.github.com/search/repositories?q=%22receipt+tracker%22+in%3Aname%2Cdescription&sort=stars&order=desc&per_page=5",
+          "endpoint": "https://api.github.com/search/repositories?q=%22receipt+tracker%22+in%3Aname%2Cdescription+archived%3Afalse&sort=stars&order=desc&per_page=5",
           "status": "ok",
           "http_status": 200,
           "error": null,
-          "total": 901,
+          "total": 893,
           "total_is_capped": false,
           "items": [
             {
@@ -263,7 +287,9 @@
               "created_at": "2026-08-12T11:38:40Z",
               "description": "轻量级消息已读追踪服务（Python + C++ 双实现），供 WeKit / WAuxiliary / WuYu / HChat 等第三方微信模块对接；支持 Termux / Linux / Docker / Render 私人部署，Apache-2.0",
               "language": "Java",
-              "archived": false
+              "archived": false,
+              "relevance": "unrelated",
+              "relevance_reason": "contains \"read receipt\", a different product"
             },
             {
               "name": "chasehuang/japan-receipt-tracker-stack",
@@ -274,7 +300,9 @@
               "created_at": "2026-03-28T10:45:38Z",
               "description": "用 AI 辨識日文收據的旅行記帳工具（技術架構）",
               "language": null,
-              "archived": false
+              "archived": false,
+              "relevance": "unverified",
+              "relevance_reason": "description is in a script these rules cannot read"
             },
             {
               "name": "Alan01252/receiptstracker",
@@ -285,7 +313,9 @@
               "created_at": "2012-06-12T15:04:25Z",
               "description": "A receipt tracking application based on the Yii framework.",
               "language": "PHP",
-              "archived": false
+              "archived": false,
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "name": "micdm/receipt-tracker",
@@ -296,7 +326,9 @@
               "created_at": "2017-06-18T15:23:58Z",
               "description": "Складываем в базу чеки из магазинов, чтобы собирать статистику по ценам.",
               "language": "HTML",
-              "archived": false
+              "archived": false,
+              "relevance": "unverified",
+              "relevance_reason": "description is in a script these rules cannot read"
             },
             {
               "name": "tdtgit/PersonalAccountant",
@@ -307,152 +339,177 @@
               "created_at": "2024-10-22T10:01:09Z",
               "description": "PersonalAccountant centralizes receipt tracking by forwarding transaction emails from multiple accounts to one platform. It extracts key details, sends real-ti…",
               "language": "TypeScript",
-              "archived": false
+              "archived": false,
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             }
           ],
-          "retrieved_at": "2026-12-08T14:37:40Z",
+          "retrieved_at": "2026-12-08T23:35:29Z",
           "note": null,
-          "search_expression": "\"receipt tracker\" in:name,description"
+          "search_expression": "\"receipt tracker\" in:name,description archived:false",
+          "search_url": "https://github.com/search?q=%22receipt+tracker%22+in%3Aname%2Cdescription+archived%3Afalse&type=repositories&s=stars&o=desc"
         },
         {
           "source": "github",
           "keyword": "freelancers",
-          "endpoint": "https://api.github.com/search/repositories?q=freelancers+in%3Aname%2Cdescription&sort=stars&order=desc&per_page=5",
+          "endpoint": "https://api.github.com/search/repositories?q=freelancers+in%3Aname%2Cdescription+archived%3Afalse&sort=stars&order=desc&per_page=5",
           "status": "ok",
           "http_status": 200,
           "error": null,
-          "total": 50134,
+          "total": 49781,
           "total_is_capped": false,
           "items": [
             {
               "name": "midday-ai/midday",
               "url": "https://github.com/midday-ai/midday",
-              "stars": 15155,
-              "forks": 1880,
+              "stars": 15156,
+              "forks": 1881,
               "pushed_at": "2026-06-13T13:40:35Z",
               "created_at": "2023-09-18T17:12:27Z",
               "description": "Invoicing, Time tracking, File reconciliation, Storage, Financial Overview & your own Assistant made for Freelancers",
               "language": "TypeScript",
-              "archived": false
+              "archived": false,
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "name": "Dolibarr/dolibarr",
               "url": "https://github.com/Dolibarr/dolibarr",
-              "stars": 7945,
-              "forks": 3653,
-              "pushed_at": "2026-12-08T14:11:44Z",
+              "stars": 7947,
+              "forks": 3654,
+              "pushed_at": "2026-12-08T21:53:49Z",
               "created_at": "2011-06-26T21:55:03Z",
               "description": "Dolibarr ERP CRM is a modern software package to manage your company or foundation's activity (contacts, suppliers, invoices, orders, stocks, agenda, accountin…",
               "language": "PHP",
-              "archived": false
+              "archived": false,
+              "relevance": "unrelated",
+              "relevance_reason": "shares no word with the idea"
             },
             {
               "name": "engineerapart/TheRemoteFreelancer",
               "url": "https://github.com/engineerapart/TheRemoteFreelancer",
-              "stars": 7625,
+              "stars": 7624,
               "forks": 459,
-              "pushed_at": "2024-09-09T16:24:35Z",
+              "pushed_at": "2026-12-08T21:31:42Z",
               "created_at": "2016-10-23T22:04:16Z",
               "description": "Listing of community-curated resources to find topical remote freelance & contract work for software developers, web designers, and more!",
               "language": null,
-              "archived": false
+              "archived": false,
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "name": "mouredev/mouredev",
               "url": "https://github.com/mouredev/mouredev",
-              "stars": 5801,
+              "stars": 5802,
               "forks": 644,
               "pushed_at": "2025-03-31T17:27:47Z",
               "created_at": "2020-07-15T10:56:05Z",
               "description": "Hola 👋 Soy Brais Moure 💻 Freelance full-stack dev 📲 iOS & Android engineer ♥️ Swift & Kotlin 📖 YouTube, Twitch, Discord & Elgato partner 👥 Microsoft MVP & GDG…",
               "language": null,
-              "archived": false
+              "archived": false,
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "name": "kimai/kimai",
               "url": "https://github.com/kimai/kimai",
-              "stars": 5206,
+              "stars": 5208,
               "forks": 899,
               "pushed_at": "2026-12-08T03:22:25Z",
               "created_at": "2016-10-20T17:06:34Z",
               "description": "Kimai is the #1 open-source time-tracking application. From freelancers to companies and organisations - everyone can manage timesheets, generate reports, crea…",
               "language": "PHP",
-              "archived": false
+              "archived": false,
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             }
           ],
-          "retrieved_at": "2026-12-08T14:37:41Z",
+          "retrieved_at": "2026-12-08T23:35:30Z",
           "note": null,
-          "search_expression": "freelancers in:name,description"
+          "search_expression": "freelancers in:name,description archived:false",
+          "search_url": "https://github.com/search?q=freelancers+in%3Aname%2Cdescription+archived%3Afalse&type=repositories&s=stars&o=desc"
         },
         {
           "source": "github",
           "keyword": "tracker",
-          "endpoint": "https://api.github.com/search/repositories?q=tracker+in%3Aname%2Cdescription&sort=stars&order=desc&per_page=5",
+          "endpoint": "https://api.github.com/search/repositories?q=tracker+in%3Aname%2Cdescription+archived%3Afalse&sort=stars&order=desc&per_page=5",
           "status": "ok",
           "http_status": 200,
           "error": null,
-          "total": 2499042,
+          "total": 2478308,
           "total_is_capped": false,
           "items": [
             {
               "name": "career-ops-hq/career-ops",
               "url": "https://github.com/career-ops-hq/career-ops",
-              "stars": 87332,
-              "forks": 15943,
+              "stars": 87416,
+              "forks": 15956,
               "pushed_at": "2026-12-08T14:33:04Z",
               "created_at": "2026-04-04T18:21:18Z",
               "description": "Open-source AI job search agent and job finder: scan job boards, score each job 1-5 against your CV before you apply, tailor an ATS-friendly resume and cover l…",
               "language": "JavaScript",
-              "archived": false
+              "archived": false,
+              "relevance": "unrelated",
+              "relevance_reason": "shares no word with the idea"
             },
             {
               "name": "BerriAI/litellm",
               "url": "https://github.com/BerriAI/litellm",
-              "stars": 64736,
-              "forks": 13897,
-              "pushed_at": "2026-12-08T14:34:53Z",
+              "stars": 64766,
+              "forks": 13908,
+              "pushed_at": "2026-12-08T23:34:29Z",
               "created_at": "2023-07-27T00:09:52Z",
               "description": "The fastest, litest AI Gateway. Rust core with Python SDK. Call 100+ LLM APIs in OpenAI (or native) format with cost tracking, guardrails, load balancing, and…",
               "language": "Python",
-              "archived": false
+              "archived": false,
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "name": "ultralytics/ultralytics",
               "url": "https://github.com/ultralytics/ultralytics",
-              "stars": 64088,
-              "forks": 12088,
-              "pushed_at": "2026-12-08T13:54:29Z",
+              "stars": 64093,
+              "forks": 12090,
+              "pushed_at": "2026-12-08T23:06:21Z",
               "created_at": "2022-09-11T16:39:45Z",
               "description": "Ultralytics YOLO27, YOLO26, YOLO11, YOLOv8 — object detection, instance segmentation, semantic segmentation, image classification, pose estimation, object trac…",
               "language": "Python",
-              "archived": false
+              "archived": false,
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "name": "ngosang/trackerslist",
               "url": "https://github.com/ngosang/trackerslist",
-              "stars": 55954,
+              "stars": 55955,
               "forks": 6553,
-              "pushed_at": "2026-12-07T23:09:27Z",
+              "pushed_at": "2026-12-08T23:09:27Z",
               "created_at": "2016-04-24T11:57:57Z",
               "description": "Updated list of public BitTorrent trackers",
               "language": null,
-              "archived": false
+              "archived": false,
+              "relevance": "unrelated",
+              "relevance_reason": "contains \"torrent tracker\", a different product"
             },
             {
               "name": "QuantumNous/new-api",
               "url": "https://github.com/QuantumNous/new-api",
-              "stars": 53182,
-              "forks": 13061,
+              "stars": 53193,
+              "forks": 13065,
               "pushed_at": "2026-12-06T08:18:37Z",
               "created_at": "2023-11-10T19:33:36Z",
               "description": "Open-source AI gateway. Self-hosted LLM gateway with OpenAI-, Claude- and Gemini-compatible APIs, model routing, access control, usage tracking and cost accoun…",
               "language": "Go",
-              "archived": false
+              "archived": false,
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             }
           ],
-          "retrieved_at": "2026-12-08T14:37:42Z",
+          "retrieved_at": "2026-12-08T23:35:32Z",
           "note": null,
-          "search_expression": "tracker in:name,description"
+          "search_expression": "tracker in:name,description archived:false",
+          "search_url": "https://github.com/search?q=tracker+in%3Aname%2Cdescription+archived%3Afalse&type=repositories&s=stars&o=desc"
         }
       ]
     },
@@ -477,7 +534,9 @@
               "created_at": "2026-05-12T19:18:42Z",
               "url": "https://avows.app/",
               "hn_url": "https://news.ycombinator.com/item?id=48113082",
-              "author": "ssamine"
+              "author": "ssamine",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "Why hasn't anyone built a receipt tracker app to verify restaurant tips?",
@@ -486,7 +545,9 @@
               "created_at": "2025-03-24T16:39:13Z",
               "url": "https://news.ycombinator.com/item?id=43462922",
               "hn_url": "https://news.ycombinator.com/item?id=43462922",
-              "author": "brownieai"
+              "author": "brownieai",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "AI Receipt Tracker – AI takes your receipt photos and PDFs and extracts details",
@@ -495,7 +556,9 @@
               "created_at": "2024-06-26T02:44:17Z",
               "url": "https://www.aireceipttracker.com/",
               "hn_url": "https://news.ycombinator.com/item?id=40795920",
-              "author": "carsonpoole"
+              "author": "carsonpoole",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "Show HN: OS Receipt reader with Subconscious agents and Reducto document parsing",
@@ -504,12 +567,15 @@
               "created_at": "2026-02-10T19:38:49Z",
               "url": "https://receipt-tracker-agent-delta.vercel.app/",
               "hn_url": "https://news.ycombinator.com/item?id=46965619",
-              "author": "ohstep23"
+              "author": "ohstep23",
+              "relevance": "adjacent",
+              "relevance_reason": "shares: receipt"
             }
           ],
-          "retrieved_at": "2026-12-08T14:37:42Z",
+          "retrieved_at": "2026-12-08T23:35:32Z",
           "note": null,
           "search_expression": "\"receipt tracker\"",
+          "search_url": "https://hn.algolia.com/?query=%22receipt+tracker%22&type=story&sort=byPopularity&dateRange=all",
           "count_is_approximate": false
         },
         {
@@ -519,7 +585,7 @@
           "status": "ok",
           "http_status": 200,
           "error": null,
-          "total": 4019,
+          "total": 5935,
           "total_is_capped": false,
           "items": [
             {
@@ -529,7 +595,9 @@
               "created_at": "2017-11-04T12:15:55Z",
               "url": "https://www.trustpilot.com/reviews/59fdae7d31302a07249dc4fe",
               "hn_url": "https://news.ycombinator.com/item?id=15624677",
-              "author": "hohaa"
+              "author": "hohaa",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "Ask HN: What mistakes did you make when starting as a consultant/freelancer?",
@@ -538,7 +606,9 @@
               "created_at": "2019-12-07T04:15:40Z",
               "url": "https://news.ycombinator.com/item?id=21728436",
               "hn_url": "https://news.ycombinator.com/item?id=21728436",
-              "author": "_qjt0"
+              "author": "_qjt0",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "The Remote Freelancer: A list of remote work alternatives to Upwork",
@@ -547,7 +617,9 @@
               "created_at": "2016-10-23T23:47:42Z",
               "url": "https://github.com/engineerapart/TheRemoteFreelancer",
               "hn_url": "https://news.ycombinator.com/item?id=12775983",
-              "author": "RonanTheGrey"
+              "author": "RonanTheGrey",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "A Technology Freelancer's Guide to Starting a Worker Cooperative [pdf]",
@@ -556,7 +628,9 @@
               "created_at": "2019-09-08T03:34:48Z",
               "url": "https://techworker.coop/sites/default/files/TechCoopHOWTO.pdf",
               "hn_url": "https://news.ycombinator.com/item?id=20908452",
-              "author": "johnfactorial"
+              "author": "johnfactorial",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "Saving money on international payments as a remote freelancer",
@@ -565,7 +639,9 @@
               "created_at": "2020-04-13T08:37:04Z",
               "url": "https://blog.jurn.io/international-payments-freelancers/",
               "hn_url": "https://news.ycombinator.com/item?id=22854120",
-              "author": "0verAchiever"
+              "author": "0verAchiever",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "How to be a consultant, a freelancer, or an independent contractor (2009)",
@@ -574,7 +650,9 @@
               "created_at": "2023-07-17T11:05:36Z",
               "url": "https://jacquesmattheij.com/be-consultant/",
               "hn_url": "https://news.ycombinator.com/item?id=36756504",
-              "author": "wofo"
+              "author": "wofo",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "A story about Upwork and freelancers",
@@ -583,7 +661,9 @@
               "created_at": "2018-11-09T16:01:59Z",
               "url": "https://twitter.com/MattFnWallace/status/1060659941491363841",
               "hn_url": "https://news.ycombinator.com/item?id=18415367",
-              "author": "scott_s"
+              "author": "scott_s",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "How I generated incomes as a web developer without working as a freelancer",
@@ -592,7 +672,9 @@
               "created_at": "2020-10-17T09:42:16Z",
               "url": "https://medium.com/the-developers-journey/my-3-revenue-streams-as-a-developer-without-freelance-work-c5135dfa515d",
               "hn_url": "https://news.ycombinator.com/item?id=24808812",
-              "author": "mehdi-farsi"
+              "author": "mehdi-farsi",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "Ask HN: How to move beyond “freelancer”?",
@@ -601,7 +683,9 @@
               "created_at": "2015-03-30T13:58:07Z",
               "url": "https://news.ycombinator.com/item?id=9289500",
               "hn_url": "https://news.ycombinator.com/item?id=9289500",
-              "author": "ryannevius"
+              "author": "ryannevius",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "WikiHow’s art is made by a network of freelancers, mostly in the Philippines",
@@ -610,7 +694,9 @@
               "created_at": "2020-01-21T14:40:57Z",
               "url": "https://onezero.medium.com/we-finally-figured-out-who-makes-wikihows-bizarre-art-6c5d69b71347",
               "hn_url": "https://news.ycombinator.com/item?id=22107260",
-              "author": "pslattery"
+              "author": "pslattery",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "Why 80 Percent of Web Projects Are Total Bullshit: A Freelancer’s Rant",
@@ -619,7 +705,9 @@
               "created_at": "2011-09-19T23:48:01Z",
               "url": "http://www.betabeat.com/2011/09/19/why-80-percent-of-web-projects-are-total-bullshit-a-freelancers-rant/",
               "hn_url": "https://news.ycombinator.com/item?id=3015677",
-              "author": "alexkehayias"
+              "author": "alexkehayias",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "The Allure of Small Towns for Big City Freelancers",
@@ -628,7 +716,9 @@
               "created_at": "2018-07-21T22:49:13Z",
               "url": "https://slate.com/human-interest/2018/07/big-city-freelancers-look-to-small-cities-to-lower-cost-of-living.html",
               "hn_url": "https://news.ycombinator.com/item?id=17584275",
-              "author": "wallflower"
+              "author": "wallflower",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "Ask HN: How do you brand yourself as a freelancer?",
@@ -637,7 +727,9 @@
               "created_at": "2020-05-23T12:12:13Z",
               "url": "https://news.ycombinator.com/item?id=23282278",
               "hn_url": "https://news.ycombinator.com/item?id=23282278",
-              "author": "bluewalt"
+              "author": "bluewalt",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "Freelancer.com is destroying my life",
@@ -646,7 +738,9 @@
               "created_at": "2014-04-27T18:09:47Z",
               "url": "http://medium.com/p/3a2af69cf977",
               "hn_url": "https://news.ycombinator.com/item?id=7656084",
-              "author": "davidbarker"
+              "author": "davidbarker",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "The Freelancer's Guide to Recurring Revenue",
@@ -655,7 +749,9 @@
               "created_at": "2013-05-08T09:53:29Z",
               "url": "https://planscope.io/blog/the-freelancers-guide-to-recurring-revenue/",
               "hn_url": "https://news.ycombinator.com/item?id=5673339",
-              "author": "sherm8n"
+              "author": "sherm8n",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "Using GnuCash as a Freelancer to Track Finances and Prepare Taxes",
@@ -664,7 +760,9 @@
               "created_at": "2018-04-17T13:07:27Z",
               "url": "https://nickjanetakis.com/blog/using-gnucash-as-a-freelancer-to-track-finances-and-prepare-taxes",
               "hn_url": "https://news.ycombinator.com/item?id=16857884",
-              "author": "nickjj"
+              "author": "nickjj",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "Freelancer.com stole from me and ruined my life",
@@ -673,7 +771,9 @@
               "created_at": "2019-04-26T16:22:50Z",
               "url": "https://www.trustpilot.com/reviews/5cc32fe1a8436908c40f60eb",
               "hn_url": "https://news.ycombinator.com/item?id=19759172",
-              "author": "kiraken"
+              "author": "kiraken",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "Freelancers Now Make Up 35% of U.S. Workforce",
@@ -682,7 +782,9 @@
               "created_at": "2016-10-10T15:22:58Z",
               "url": "http://www.forbes.com/sites/elainepofeldt/2016/10/06/new-survey-freelance-economy-shows-rapid-growth/",
               "hn_url": "https://news.ycombinator.com/item?id=12677558",
-              "author": "uptown"
+              "author": "uptown",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "Ask HN: As a freelancer, what's the best app to track finances?",
@@ -691,7 +793,9 @@
               "created_at": "2019-03-21T09:23:06Z",
               "url": "https://news.ycombinator.com/item?id=19450331",
               "hn_url": "https://news.ycombinator.com/item?id=19450331",
-              "author": "nunodonato"
+              "author": "nunodonato",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "Ask HN: How did you get started as a freelancer?",
@@ -700,12 +804,15 @@
               "created_at": "2018-09-18T18:54:05Z",
               "url": "https://news.ycombinator.com/item?id=18018083",
               "hn_url": "https://news.ycombinator.com/item?id=18018083",
-              "author": "benicafe"
+              "author": "benicafe",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             }
           ],
-          "retrieved_at": "2026-12-08T14:37:43Z",
+          "retrieved_at": "2026-12-08T23:35:33Z",
           "note": null,
           "search_expression": "freelancers",
+          "search_url": "https://hn.algolia.com/?query=freelancers&type=story&sort=byPopularity&dateRange=all",
           "count_is_approximate": true
         },
         {
@@ -715,7 +822,7 @@
           "status": "ok",
           "http_status": 200,
           "error": null,
-          "total": 41927,
+          "total": 41970,
           "total_is_capped": false,
           "items": [
             {
@@ -725,7 +832,9 @@
               "created_at": "2019-11-20T10:40:39Z",
               "url": "https://github.com/uBlockOrigin/uBlock-issues/issues/780",
               "hn_url": "https://news.ycombinator.com/item?id=21582698",
-              "author": "hokkos"
+              "author": "hokkos",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "Show HN: Wealthfolio: Private, open-source investment tracker",
@@ -734,7 +843,9 @@
               "created_at": "2024-09-06T12:56:15Z",
               "url": "https://wealthfolio.app",
               "hn_url": "https://news.ycombinator.com/item?id=41465735",
-              "author": "a-fadil"
+              "author": "a-fadil",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "Trackers",
@@ -743,7 +854,9 @@
               "created_at": "2016-03-11T10:23:19Z",
               "url": "http://jacquesmattheij.com/trackers",
               "hn_url": "https://news.ycombinator.com/item?id=11265751",
-              "author": "henrik_w"
+              "author": "henrik_w",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "EU government websites have undisclosed adtech trackers from Google and others",
@@ -752,7 +865,9 @@
               "created_at": "2019-03-18T19:03:20Z",
               "url": "https://www.theregister.co.uk/2019/03/18/cookie_government_tracking_report/",
               "hn_url": "https://news.ycombinator.com/item?id=19424041",
-              "author": "snaky"
+              "author": "snaky",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "In a swipe at Chrome, Firefox now blocks ad trackers by default",
@@ -761,7 +876,9 @@
               "created_at": "2019-09-04T04:31:02Z",
               "url": "https://www.wired.co.uk/article/firefox-browser-cookie-blocking-default",
               "hn_url": "https://news.ycombinator.com/item?id=20874006",
-              "author": "whalabi"
+              "author": "whalabi",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "Show HN: Wealthfolio 2.0- Open source investment tracker. Now Mobile and Docker",
@@ -770,7 +887,9 @@
               "created_at": "2025-11-21T16:34:52Z",
               "url": "https://wealthfolio.app/?v=2.0",
               "hn_url": "https://news.ycombinator.com/item?id=46006016",
-              "author": "a-fadil"
+              "author": "a-fadil",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "Resurrecting a dead torrent tracker and finding 3M peers",
@@ -779,7 +898,9 @@
               "created_at": "2025-06-17T17:40:19Z",
               "url": "https://kianbradley.com/2025/06/15/resurrecting-a-dead-tracker.html",
               "hn_url": "https://news.ycombinator.com/item?id=44301686",
-              "author": "k-ian"
+              "author": "k-ian",
+              "relevance": "unrelated",
+              "relevance_reason": "contains \"torrent tracker\", a different product"
             },
             {
               "title": "FindMyCat – Open-Source Pet Tracker",
@@ -788,7 +909,9 @@
               "created_at": "2023-09-15T08:18:19Z",
               "url": "https://www.findmycat.io/",
               "hn_url": "https://news.ycombinator.com/item?id=37520039",
-              "author": "popey"
+              "author": "popey",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "No boundaries for Facebook data: third-party trackers abuse Facebook Login",
@@ -797,7 +920,9 @@
               "created_at": "2018-04-18T18:03:11Z",
               "url": "https://freedom-to-tinker.com/2018/04/18/no-boundaries-for-facebook-data-third-party-trackers-abuse-facebook-login/",
               "hn_url": "https://news.ycombinator.com/item?id=16869488",
-              "author": "randomwalker"
+              "author": "randomwalker",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "Ring Doorbell App Packed with Third-Party Trackers",
@@ -806,7 +931,9 @@
               "created_at": "2020-01-28T01:19:11Z",
               "url": "https://www.eff.org/deeplinks/2020/01/ring-doorbell-app-packed-third-party-trackers",
               "hn_url": "https://news.ycombinator.com/item?id=22165568",
-              "author": "panarky"
+              "author": "panarky",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "GitHub has received a DMCA from MPA about torrent tracker nyaa.si",
@@ -815,7 +942,9 @@
               "created_at": "2021-01-19T18:05:19Z",
               "url": "https://github.com/github/dmca/blob/master/2021/01/2021-01-14-mpa.md",
               "hn_url": "https://news.ycombinator.com/item?id=25836503",
-              "author": "livueta"
+              "author": "livueta",
+              "relevance": "unrelated",
+              "relevance_reason": "contains \"torrent tracker\", a different product"
             },
             {
               "title": "Cameras and secret trackers reveal where Amazon returns end up",
@@ -824,7 +953,9 @@
               "created_at": "2020-10-10T15:53:18Z",
               "url": "https://www.cbc.ca/news/canada/marketplace-amazon-returns-1.5753714",
               "hn_url": "https://news.ycombinator.com/item?id=24739746",
-              "author": "jgneff"
+              "author": "jgneff",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "Apple adds a tracker blocker to desktop Safari",
@@ -833,7 +964,9 @@
               "created_at": "2017-06-05T18:23:49Z",
               "url": "https://techcrunch.com/2017/06/05/apple-adds-a-tracker-blocker-to-desktop-safari/",
               "hn_url": "https://news.ycombinator.com/item?id=14489964",
-              "author": "Allvitende"
+              "author": "Allvitende",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "Linear – A fast issue tracker",
@@ -842,7 +975,9 @@
               "created_at": "2020-06-30T18:16:16Z",
               "url": "http://linear.app/",
               "hn_url": "https://news.ycombinator.com/item?id=23693029",
-              "author": "tommoor"
+              "author": "tommoor",
+              "relevance": "unrelated",
+              "relevance_reason": "contains \"issue tracker\", a different product"
             },
             {
               "title": "VSCodium – An Open Source Visual Studio Code Without Trackers",
@@ -851,7 +986,9 @@
               "created_at": "2019-04-13T00:00:05Z",
               "url": "https://www.fossmint.com/vscodium-clone-of-visual-studio-code-for-linux/",
               "hn_url": "https://news.ycombinator.com/item?id=19650109",
-              "author": "arthurz"
+              "author": "arthurz",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "Climate Change Tracker",
@@ -860,7 +997,9 @@
               "created_at": "2023-09-03T14:53:21Z",
               "url": "https://climatechangetracker.org",
               "hn_url": "https://news.ycombinator.com/item?id=37370900",
-              "author": "Brajeshwar"
+              "author": "Brajeshwar",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "Show HN: git-bug – Distributed bug tracker embedded in git",
@@ -869,7 +1008,9 @@
               "created_at": "2018-08-17T12:02:43Z",
               "url": "https://github.com/MichaelMure/git-bug",
               "hn_url": "https://news.ycombinator.com/item?id=17782121",
-              "author": "michaelmure"
+              "author": "michaelmure",
+              "relevance": "unrelated",
+              "relevance_reason": "contains \"bug tracker\", a different product"
             },
             {
               "title": "The electromechanical angle computer inside the B-52 bomber's star tracker",
@@ -878,7 +1019,9 @@
               "created_at": "2026-04-18T16:26:47Z",
               "url": "https://www.righto.com/2026/04/B-52-star-tracker-angle-computer.html",
               "hn_url": "https://news.ycombinator.com/item?id=47817132",
-              "author": "NelsonMinar"
+              "author": "NelsonMinar",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "A Linux kernel syscall implementation tracker",
@@ -887,7 +1030,9 @@
               "created_at": "2024-07-20T17:34:52Z",
               "url": "https://syscalls.mebeim.net/?table=x86/64/x64/latest",
               "hn_url": "https://news.ycombinator.com/item?id=41018135",
-              "author": "halb"
+              "author": "halb",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "title": "Firefox to Block All 3rd Party Trackers by Default",
@@ -896,12 +1041,15 @@
               "created_at": "2019-02-22T08:13:29Z",
               "url": "https://twitter.com/jensimmons/status/1098335173089873920",
               "hn_url": "https://news.ycombinator.com/item?id=19223853",
-              "author": "geekybiz"
+              "author": "geekybiz",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             }
           ],
-          "retrieved_at": "2026-12-08T14:37:43Z",
+          "retrieved_at": "2026-12-08T23:35:33Z",
           "note": null,
           "search_expression": "tracker",
+          "search_url": "https://hn.algolia.com/?query=tracker&type=story&sort=byPopularity&dateRange=all",
           "count_is_approximate": true
         }
       ]
@@ -929,7 +1077,10 @@
               "price_text": "Free",
               "url": "https://apps.apple.com/us/app/simplywise-receipts-expenses/id1538521095?uo=4",
               "updated_at": "2026-10-15T22:39:45Z",
-              "genre": "Finance"
+              "genre": "Finance",
+              "description": "All-in-one solution for effortless expense management, receipts scanning, tax refund optimization. Simplify your financial life with the most accurate receipt scanner, one-tap filing & expense categorization, smart reminders for tax deductions, instant expense reports, and more. AI-DRIVEN RECEIPT S…",
+              "relevance": "adjacent",
+              "relevance_reason": "shares: receipt"
             },
             {
               "name": "Expensify - Travel & Expense",
@@ -940,7 +1091,10 @@
               "price_text": "Free",
               "url": "https://apps.apple.com/us/app/expensify-travel-expense/id471713959?uo=4",
               "updated_at": "2026-12-05T05:22:06Z",
-              "genre": "Business"
+              "genre": "Business",
+              "description": "Expensify helps more than 15 million people around the world track expenses, reimburse employees, manage corporate cards, send invoices, pay bills, and book travel. All at the speed of chat. Expensify is built for: * Self-employed: Track and categorize expenses for budgeting or tax purposes. Scan r…",
+              "relevance": "adjacent",
+              "relevance_reason": "shares: track"
             },
             {
               "name": "Receipt Scanner・Track Expenses",
@@ -951,7 +1105,10 @@
               "price_text": "Free",
               "url": "https://apps.apple.com/us/app/receipt-scanner-track-expenses/id1550270774?uo=4",
               "updated_at": "2025-08-06T11:37:34Z",
-              "genre": "Finance"
+              "genre": "Finance",
+              "description": "Scan receipts and create expense reports to track your business and personal accounting. Our receipt scanner app uses OCR technology for smart receipts scanning to increase the speed and accuracy of your financial recordings. Key features: • Automatic receipt scanning • Snap a photo of any receipt…",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "name": "Smart Receipts: Expenses & Tax",
@@ -962,7 +1119,10 @@
               "price_text": "Free",
               "url": "https://apps.apple.com/us/app/smart-receipts-expenses-tax/id905698613?uo=4",
               "updated_at": "2026-11-28T20:00:29Z",
-              "genre": "Finance"
+              "genre": "Finance",
+              "description": "Transform your phone into a powerful receipt scanner, expense tracker, and mileage tracker — all in one app. Smart Receipts helps individuals, freelancers, and business owners capture every expense, maximize every IRS deduction, and turn tax season from a headache into a few taps. SMART RECEIPTS —…",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "name": "Receipt Tracker - Synceipt",
@@ -973,7 +1133,10 @@
               "price_text": "Free",
               "url": "https://apps.apple.com/us/app/receipt-tracker-synceipt/id6759006377?uo=4",
               "updated_at": "2026-12-07T19:07:15Z",
-              "genre": "Business"
+              "genre": "Business",
+              "description": "Synceipt — Your complete financial picture, automatically. Stop chasing receipts and dreading tax season. Synceipt connects your banks and email accounts, captures every receipt, matches each charge to it, invoices your customers, and turns it all into tax-ready numbers. Automatic Receipt Capture C…",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "name": "Traksy - Receipt Tracker",
@@ -984,7 +1147,10 @@
               "price_text": "Free",
               "url": "https://apps.apple.com/us/app/traksy-receipt-tracker/id6807452598?uo=4",
               "updated_at": "2026-09-28T13:31:29Z",
-              "genre": "Business"
+              "genre": "Business",
+              "description": "Traksy turns a pile of paper receipts into real business insight — in seconds, not hours. SNAP & GO Point your camera at a receipt and Traksy reads the vendor, date, and every line item automatically. Review, adjust if needed, and save — no manual data entry. MULTI-LOCATION, ONE VIEW Running more t…",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "name": "Foreceipt Receipt Tracker App",
@@ -995,7 +1161,10 @@
               "price_text": "Free",
               "url": "https://apps.apple.com/us/app/foreceipt-receipt-tracker-app/id721048897?uo=4",
               "updated_at": "2026-12-03T01:02:10Z",
-              "genre": "Finance"
+              "genre": "Finance",
+              "description": "The ultimate solution to your receipt chaos, loved by half a million business owners, self-employed workers, contractors and freelancers worldwide. Simply take a photo of your receipt and relax – let Foreceipt be your personal bookkeeper. The Free Plan will be available to you forever. Foreceipt of…",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "name": "QuickReceipts Smart Scanner",
@@ -1006,7 +1175,10 @@
               "price_text": "Free",
               "url": "https://apps.apple.com/us/app/quickreceipts-smart-scanner/id1484095338?uo=4",
               "updated_at": "2026-11-12T17:14:05Z",
-              "genre": "Finance"
+              "genre": "Finance",
+              "description": "Reimagine the way you collect and track your receipts. Introducing QuickReceipts, a mobile app designed to help you collect both your paper and email receipts. QuickReceipts is the only receipt tracking app that allows you to seamlessly scan your paper receipts and automatically import email receip…",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "name": "Keep Receipt",
@@ -1017,7 +1189,10 @@
               "price_text": "Free",
               "url": "https://apps.apple.com/us/app/keep-receipt/id1458904227?uo=4",
               "updated_at": "2026-11-05T09:33:45Z",
-              "genre": "Finance"
+              "genre": "Finance",
+              "description": "Keep Receipt helps you organize receipts, warranty papers, and important purchase details in one place. Scan a receipt, import an image from your photo library, or add an image or PDF from Files. Add the details that matter: product name, merchant, amount, category, purchase date, warranty expirati…",
+              "relevance": "adjacent",
+              "relevance_reason": "shares: receipt"
             },
             {
               "name": "Intuit QuickBooks for Business",
@@ -1028,7 +1203,10 @@
               "price_text": "Free",
               "url": "https://apps.apple.com/us/app/intuit-quickbooks-for-business/id584606479?uo=4",
               "updated_at": "2026-12-01T18:52:35Z",
-              "genre": "Business"
+              "genre": "Business",
+              "description": "QuickBooks helps millions of small businesses and self-employed professionals around the world manage invoicing, expense tracking, bookkeeping, and accounting on the go. GET MORE DONE IN LESS TIME The QuickBooks mobile app lets you handle accounting, payments, and customers on the go. SEE YOUR PROJ…",
+              "relevance": "adjacent",
+              "relevance_reason": "shares: track"
             },
             {
               "name": "Spending Tracker",
@@ -1039,7 +1217,10 @@
               "price_text": "Free",
               "url": "https://apps.apple.com/us/app/spending-tracker/id548615579?uo=4",
               "updated_at": "2026-08-22T09:41:14Z",
-              "genre": "Finance"
+              "genre": "Finance",
+              "description": "Spending Tracker is the easiest and most user friendly Personal Finance App in the store. And best of all, it's free! The simple fact is, by tracking your spending you will be able to stick to a budget and therefore SAVE MONEY. So give it a try and have instant control over your spending! *** Featu…",
+              "relevance": "adjacent",
+              "relevance_reason": "shares: freelanc, track"
             },
             {
               "name": "Receipt Tracker - Tax Return",
@@ -1050,7 +1231,10 @@
               "price_text": "Free",
               "url": "https://apps.apple.com/us/app/receipt-tracker-tax-return/id1594825425?uo=4",
               "updated_at": "2026-09-26T23:10:28Z",
-              "genre": "Business"
+              "genre": "Business",
+              "description": "Keep your accountant happy with Receipts Tracker! Share receipts in real-time Multiple users & multiple devices! Team Receipts Tracker is a great tool to store all the receipts from your entire team in a central location. Your accountant will be able to see and process all the receipts. Perfect tim…",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "name": "Receipt Tracker",
@@ -1061,7 +1245,10 @@
               "price_text": "Free",
               "url": "https://apps.apple.com/us/app/receipt-tracker/id6754727047?uo=4",
               "updated_at": "2026-11-18T20:27:42Z",
-              "genre": "Finance"
+              "genre": "Finance",
+              "description": "Receipt Tracker makes managing receipts effortless. Use your camera to scan receipts — the app automatically detects and captures each document. You can also upload receipts from photos or create them manually. All receipts are automatically categorized, helping you stay organized with minimal effo…",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "name": "Receipt Scanner: Easy Expense",
@@ -1072,7 +1259,10 @@
               "price_text": "Free",
               "url": "https://apps.apple.com/us/app/receipt-scanner-easy-expense/id1528787066?uo=4",
               "updated_at": "2026-12-02T18:04:17Z",
-              "genre": "Business"
+              "genre": "Business",
+              "description": "Our receipt scanner automatically scans receipts, crops and extracts key information. Saving you time and organizing your business receipts and expenses. Wasting time manually adding up totals and entering receipt info into your computer? Easy Expense’s use receipt scanner to start saving time. Sim…",
+              "relevance": "adjacent",
+              "relevance_reason": "shares: receipt"
             },
             {
               "name": "Receipt Lens - Expense Tracker",
@@ -1083,7 +1273,10 @@
               "price_text": "Free",
               "url": "https://apps.apple.com/us/app/receipt-lens-expense-tracker/id1424280764?uo=4",
               "updated_at": "2024-05-15T01:34:44Z",
-              "genre": "Finance"
+              "genre": "Finance",
+              "description": "Track your receipts and manage expenses the easiest way with Receipt Lens! Get instant receipt reading and expense report with just one tap. Try Receipt Lens NOW - your ultimate time-saver and virtual accountant at your fingertips. -Just snap a picture of a receipt and Receipt Lens automatically re…",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "name": "Jobsnap: Receipt Tracker",
@@ -1094,7 +1287,10 @@
               "price_text": "Free",
               "url": "https://apps.apple.com/us/app/jobsnap-receipt-tracker/id6761442991?uo=4",
               "updated_at": "2026-05-12T19:30:15Z",
-              "genre": "Finance"
+              "genre": "Finance",
+              "description": "Jobsnap - Contractor Receipt Tracker Built by a developer for his contractor friend who was tired of QuickBooks. Snap receipts. Tag them to jobs. See your profit in real time. That's it. For $4.99/month — not $38. WHAT IT DOES Snap any receipt in 10 seconds Point your camera. Jobsnap reads the merc…",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             },
             {
               "name": "Money Monitor: Expense Tracker",
@@ -1105,7 +1301,10 @@
               "price_text": "Free",
               "url": "https://apps.apple.com/us/app/money-monitor-expense-tracker/id537916781?uo=4",
               "updated_at": "2026-09-09T16:54:14Z",
-              "genre": "Finance"
+              "genre": "Finance",
+              "description": "Get Money Monitor now, the most comprehensive personal finance management application! You can track and organize all your transactions, accounts, budgets, bills, cash flow and payees in Money Monitor by easy operation but with powerful functions. Money Monitor is your right choice if you want to t…",
+              "relevance": "adjacent",
+              "relevance_reason": "shares: track"
             },
             {
               "name": "Neat: Business Receipts",
@@ -1116,12 +1315,16 @@
               "price_text": "Free",
               "url": "https://apps.apple.com/us/app/neat-business-receipts/id1490480504?uo=4",
               "updated_at": "2026-12-01T13:08:57Z",
-              "genre": "Business"
+              "genre": "Business",
+              "description": "Bookkeeping for Business Owners, Not for Accountants! Join over 2 million small businesses who have trusted Neat services! Designed for Non-Accountants Neat’s all-in-one financial management app allows you to connect your business’ bank and credit card accounts to manage your cash flow, track expen…",
+              "relevance": "direct",
+              "relevance_reason": "names every word of the searched phrase"
             }
           ],
-          "retrieved_at": "2026-12-08T14:37:43Z",
+          "retrieved_at": "2026-12-08T23:35:33Z",
           "note": null,
-          "country": "us"
+          "country": "us",
+          "search_url": "https://itunes.apple.com/search?term=receipt+tracker&entity=software&limit=20&country=us"
         }
       ]
     },
@@ -1254,7 +1457,8 @@
     "A 0 does not mean \"no market\". It means this index returned nothing for this query; physical products, services, and B2B workflows are often invisible here.",
     "resultCount and total_count are search-index numbers, not revenue, users, or market size. No free source in this run reports revenue, MAU, or pricing pages.",
     "Scores are a deterministic function of the counts shown in this report. Change --limit or --keywords and the numbers change; nothing is a prediction of success.",
-    "A free app with in-app subscriptions shows price 0 in the iTunes API: 'paid apps' detects upfront pricing only, never subscription revenue.",
-    "Sources without a free public API (Product Hunt, BetaList, Disquiet, Flippa, Acquire.com, fello) are listed as manual checks and were NOT counted in the score."
+    "A free app with in-app subscriptions shows price 0 in the iTunes API, so 'paid apps' detects upfront pricing only. When no returned app has a price above 0, monetization is reported as not measurable (null), its weight moves to the other reality signals, and the coverage figure next to each score table drops.",
+    "Sources without a free public API (Product Hunt, BetaList, Disquiet, Flippa, Acquire.com, fello) are listed as manual checks and were NOT counted in the score.",
+    "Each returned row gets a fit label (direct / adjacent / unrelated / unverified) from a fixed word-overlap rule, not from reading it. Unrelated rows stay in --json and in the tables but count toward no score; index totals (total_count, nbHits) cannot be filtered this way."
   ]
 }

@@ -2109,7 +2109,10 @@ STRINGS = {
         "ma_paid_note": "Price 0 does not mean nobody pays: in-app subscriptions are invisible to this API, so 0 paid apps is reported as not measurable, not as no monetization.",
         "scope": 'Judged scope: "{judged}". Words of the idea not in the scored search: {words}.',
         "scope_hold": "No retrieved row mentions {words}, so this verdict covers \"{judged}\" in general; the niche call is on hold until you search for it (e.g. --keywords).",
-        "scope_rows": "{n} retrieved rows mention {words} (see the Fit column).",
+        "scope_rows": "{n} retrieved row(s) mention {words} (see the Fit column).",
+        "n_ratings": "{n} ratings",
+        "n_points": "{n} points",
+        "n_comments": "{n} comments",
         "open_search": "open this search",
         "next_step": "Next step",
         "next": {
@@ -2245,6 +2248,9 @@ STRINGS = {
         "scope": '실제로 판정한 범위: "{judged}". 점수에 쓴 검색에 들어가지 않은 아이디어의 단어: {words}.',
         "scope_hold": "가져온 결과 중 {words}을(를) 언급한 행이 없습니다. 이 판정은 \"{judged}\" 전반에 대한 것이며, 니치 판정은 그 단어로 따로 검색하기 전까지 보류합니다(예: --keywords).",
         "scope_rows": "가져온 결과 중 {n}건이 {words}을(를) 언급합니다(관련성 열 참고).",
+        "n_ratings": "평가 {n}건",
+        "n_points": "{n}포인트",
+        "n_comments": "댓글 {n}개",
         "open_search": "이 검색 열기",
         "next_step": "다음 한 걸음",
         "next": {
@@ -2524,16 +2530,16 @@ def _key_evidence(report, labels):
     if top:
         rating = "%.2f" % top["rating"] if top.get("rating") is not None else "n/a"
         bullets.append(
-            "- %s (%s): [%s](%s) - %s %s, %s %s, %s, %s %s%s"
-            % (labels["top_app"], (top.get("_country") or "").upper(), _md(top["name"]), top["url"], _fmt_int(top["ratings"]), labels["ratings"].lower(), labels["rating"].lower(), rating, top.get("price_text") or top.get("price"), labels["fit"].lower(), _fit(top, labels), _gist(top.get("description")))
+            "- %s (%s): [%s](%s) - %s, %s %s, %s, %s %s%s"
+            % (labels["top_app"], (top.get("_country") or "").upper(), _md(top["name"]), top["url"], labels["n_ratings"].format(n=_fmt_int(top["ratings"])), labels["rating"].lower(), rating, top.get("price_text") or top.get("price"), labels["fit"].lower(), _fit(top, labels), _gist(top.get("description")))
         )
     hn = _find_query(sources["hackernews"]["queries"], primary) or {}
     stories = (hn.get("items") or []) if hn.get("status") == "ok" else []
     top = _best(stories, lambda item: item["points"] + item["comments"])
     if top:
         bullets.append(
-            "- %s: [%s](%s) - %s %s, %s %s, %s, %s %s"
-            % (labels["top_story"], _md(clip(top["title"], 80)), top["hn_url"], _fmt_int(top["points"]), labels["points"].lower(), _fmt_int(top["comments"]), labels["comments"].lower(), (top.get("created_at") or "")[:10], labels["fit"].lower(), _fit(top, labels))
+            "- %s: [%s](%s) - %s, %s, %s, %s %s"
+            % (labels["top_story"], _md(clip(top["title"], 80)), top["hn_url"], labels["n_points"].format(n=_fmt_int(top["points"])), labels["n_comments"].format(n=_fmt_int(top["comments"])), (top.get("created_at") or "")[:10], labels["fit"].lower(), _fit(top, labels))
         )
     return bullets
 
