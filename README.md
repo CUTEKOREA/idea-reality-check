@@ -1,8 +1,8 @@
-# idea-reality-check
+![idea-reality-check — Before you build it, see who already did.](assets/banner.jpg)
 
 [![tests](https://github.com/CUTEKOREA/idea-reality-check/actions/workflows/test.yml/badge.svg)](https://github.com/CUTEKOREA/idea-reality-check/actions/workflows/test.yml) ![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue) ![dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen) [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
-[한국어 안내](README.ko.md)
+**English** · [한국어 안내](README.ko.md)
 
 **Before you build it, see who already did.** One command searches GitHub, Hacker News, the App Store, and npm for your idea, scores how crowded the space is, and prints every competitor with the URL it came from.
 

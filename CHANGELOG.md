@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- README banner and repository preview redrawn (`assets/banner.jpg`, art made with Grok Imagine). `assets/social-preview.png` removed.
+
 ## 1.1.0 — 2026-12-08
 
 Scores for the same idea can differ from 1.0.0: Hacker News now counts a quoted phrase, and keyword extraction picks different (better) phrases.
