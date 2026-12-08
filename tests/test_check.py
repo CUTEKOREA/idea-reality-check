@@ -838,6 +838,107 @@ class ReportLinkTests(unittest.TestCase):
                 self.assertTrue(check.STRINGS[lang]["next"][tier])
 
 
+class FakeResponse:
+    def __init__(self, payload):
+        self.body = json.dumps(payload).encode("utf-8")
+        self.headers = Message()
+        self.headers["Content-Type"] = "application/json; charset=utf-8"
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, size=-1):
+        return self.body
+
+
+def routed_urlopen(routes):
+    """urlopen stand-in: the first route whose host appears in the URL answers."""
+
+    def opener(request, timeout=None):
+        url = request.full_url
+        for host, answer in routes.items():
+            if host in url:
+                if isinstance(answer, Exception):
+                    raise answer
+                return FakeResponse(answer)
+        raise AssertionError("unexpected URL " + url)
+
+    return opener
+
+
+GITHUB_RECEIPT = {
+    "total_count": 901,
+    "incomplete_results": False,
+    "items": [
+        {"full_name": "g/read-receipt-tracker", "html_url": "https://github.com/g/read-receipt-tracker", "stargazers_count": 157, "forks_count": 1, "pushed_at": "2026-11-13T00:00:00Z", "description": "WeChat read receipt tracker service", "archived": False},
+        {"full_name": "a/receiptstracker", "html_url": "https://github.com/a/receiptstracker", "stargazers_count": 13, "forks_count": 0, "pushed_at": "2012-07-27T00:00:00Z", "description": "A receipt tracking application", "archived": False},
+    ],
+}
+HN_RECEIPT = {"nbHits": 2, "exhaustiveNbHits": True, "hits": [
+    {"objectID": "1", "title": "Receipt tracker for freelancers", "points": 5, "num_comments": 2, "created_at": "2026-05-12T00:00:00Z"},
+    {"objectID": "2", "title": "Show HN: My chess engine", "points": 400, "num_comments": 90, "created_at": "2026-05-12T00:00:00Z"},
+]}
+ITUNES_RECEIPT = {"resultCount": 2, "results": [
+    {"trackName": "Receipt Tracker Pro", "averageUserRating": 4.5, "userRatingCount": 2500, "price": 0.0, "formattedPrice": "Free", "trackViewUrl": "https://apps.apple.com/app/id1", "primaryGenreName": "Finance", "description": "Scan receipts."},
+    {"trackName": "Chess Clock", "averageUserRating": 4.0, "userRatingCount": 90000, "price": 1.99, "formattedPrice": "$1.99", "trackViewUrl": "https://apps.apple.com/app/id2", "primaryGenreName": "Games", "description": "A clock."},
+]}
+
+
+class MockedNetworkTests(unittest.TestCase):
+    """The whole pipeline, from urlopen up, with canned answers and no network."""
+
+    def _run(self, routes, keywords=("receipt tracker",)):
+        with mock.patch.object(check.urllib.request, "urlopen", routed_urlopen(routes)), mock.patch.object(check.time, "sleep", lambda s: None):
+            return check.build_report("AI receipt tracker for freelancers", list(keywords), lang="en", timeout=5)
+
+    def test_unrelated_rows_never_reach_a_score(self):
+        report = self._run({"api.github.com": GITHUB_RECEIPT, "hn.algolia.com": HN_RECEIPT, "itunes.apple.com": ITUNES_RECEIPT})
+        facts = report["facts"]
+        self.assertEqual(facts["github_top_stars"], 13)
+        self.assertEqual(facts["hn_max_engagement"], 7)
+        self.assertEqual(facts["ios_max_ratings"], 2500)
+        self.assertEqual(facts["ios_paid_apps"], 0)  # the paid chess app is unrelated
+        self.assertIsNone(report["verdict"]["components"]["reality"][-1]["value"])
+        self.assertEqual(len(report["sources"]["appstore"]["queries"][0]["items"]), 2)
+
+    def test_api_failures_give_a_partial_report(self):
+        rate = http_error(403, b'{"message":"API rate limit exceeded"}', {"X-RateLimit-Remaining": "0"})
+        report = self._run({"api.github.com": rate, "hn.algolia.com": socket.timeout(), "itunes.apple.com": ITUNES_RECEIPT})
+        self.assertEqual(report["verdict"]["sources_ok"], ["appstore"])
+        self.assertEqual(set(report["verdict"]["sources_failed"]), {"github", "hackernews"})
+        self.assertIsNotNone(report["verdict"]["saturation_score"])
+        self.assertEqual(report["verdict"]["confidence"], "low")
+        self.assertIn("rate_limited", " ".join(report["warnings"]))
+
+    def test_everything_down_is_unknown(self):
+        down = urllib.error.URLError("no route")
+        report = self._run({"api.github.com": down, "hn.algolia.com": down, "itunes.apple.com": down})
+        self.assertEqual(report["verdict"]["saturation_tier"], "UNKNOWN")
+        self.assertIn("Nothing here is a verdict yet", check.render_markdown(report))
+
+
+class BoundaryScoreTests(unittest.TestCase):
+    """Facts that land exactly on a tier edge, found by searching small integer inputs."""
+
+    def _score(self, hn, related, established):
+        facts = bare_facts(hn_total=hn, ios_relevant_apps=related, ios_established_apps=established, _ok_sources=["appstore"], _evidence_items=10)
+        verdict = check.score_facts(facts)
+        return verdict["saturation_score"], verdict["saturation_tier"]
+
+    def test_75_is_red_and_74_9_is_crowded(self):
+        self.assertEqual(self._score(0, 9, 5), (75.0, "RED OCEAN"))
+        self.assertEqual(self._score(50, 3, 5), (74.9, "CROWDED"))
+
+    def test_55_and_30_edges(self):
+        self.assertEqual(self._score(39, 0, 4), (55.0, "CROWDED"))
+        self.assertEqual(self._score(38, 0, 4), (54.9, "FILLING UP"))
+        self.assertEqual(self._score(39, 1, 1), (30.0, "FILLING UP"))
+        self.assertEqual(self._score(38, 1, 1), (29.9, "BLUE OCEAN"))
+
+
 class ScopeTests(unittest.TestCase):
     def test_modifier_left_out_of_the_search_puts_the_niche_on_hold(self):
         def github(keyword, *args, **kwargs):

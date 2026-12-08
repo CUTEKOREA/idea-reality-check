@@ -273,6 +273,227 @@
         "BLUE OCEAN",
         "FILLING UP"
       ]
+    },
+    {
+      "id": "en-modifier-couples",
+      "idea": "menu planner for couples",
+      "lang": "en",
+      "first": "menu planner",
+      "must_include": [
+        "menu planner"
+      ],
+      "must_not_include": [
+        "planner couples"
+      ],
+      "dev": false,
+      "tier_any": [
+        "FILLING UP",
+        "CROWDED",
+        "RED OCEAN"
+      ]
+    },
+    {
+      "id": "en-habit-red",
+      "idea": "habit tracker with streaks for students",
+      "lang": "en",
+      "first": "habit tracker",
+      "must_include": [
+        "habit tracker"
+      ],
+      "must_not_include": [
+        "tracker streaks",
+        "streaks students"
+      ],
+      "dev": false,
+      "tier_any": [
+        "CROWDED",
+        "RED OCEAN"
+      ]
+    },
+    {
+      "id": "en-password-red",
+      "idea": "password manager for families",
+      "lang": "en",
+      "first": "password manager",
+      "must_include": [
+        "password manager"
+      ],
+      "must_not_include": [
+        "manager families"
+      ],
+      "dev": false,
+      "tier_any": [
+        "CROWDED",
+        "RED OCEAN"
+      ]
+    },
+    {
+      "id": "en-creator-service",
+      "idea": "podcast transcription service for creators",
+      "lang": "en",
+      "first": "podcast transcription",
+      "must_include": [
+        "podcast transcription"
+      ],
+      "must_not_include": [
+        "transcription creators",
+        "transcription service"
+      ],
+      "dev": false,
+      "tier_any": [
+        "FILLING UP",
+        "CROWDED",
+        "RED OCEAN"
+      ]
+    },
+    {
+      "id": "en-devtool-bot",
+      "idea": "Slack bot that summarizes standup meetings",
+      "lang": "en",
+      "first": "slack bot",
+      "must_include": [
+        "slack bot",
+        "standup meetings"
+      ],
+      "must_not_include": [
+        "bot summarizes"
+      ],
+      "dev": true,
+      "tier_any": [
+        "FILLING UP",
+        "CROWDED",
+        "RED OCEAN"
+      ]
+    },
+    {
+      "id": "en-expat-niche",
+      "idea": "language exchange matching for expats",
+      "lang": "en",
+      "first": "language exchange",
+      "must_include": [
+        "language exchange"
+      ],
+      "must_not_include": [
+        "matching expats"
+      ],
+      "dev": false,
+      "tier_any": [
+        "BLUE OCEAN",
+        "FILLING UP",
+        "CROWDED",
+        "RED OCEAN"
+      ]
+    },
+    {
+      "id": "ko-pet-walk",
+      "idea": "반려견 산책 기록 앱",
+      "lang": "ko",
+      "first": "산책 기록",
+      "must_include": [
+        "산책 기록",
+        "반려견 산책"
+      ],
+      "must_not_include": [
+        "기록 앱"
+      ],
+      "dev": false,
+      "tier_any": [
+        "BLUE OCEAN",
+        "FILLING UP",
+        "CROWDED",
+        "RED OCEAN"
+      ]
+    },
+    {
+      "id": "ko-campus-used",
+      "idea": "대학생 중고 교재 거래",
+      "lang": "ko",
+      "first": "교재 거래",
+      "must_include": [
+        "교재 거래",
+        "중고 교재"
+      ],
+      "must_not_include": [],
+      "dev": false,
+      "tier_any": [
+        "BLUE OCEAN",
+        "FILLING UP",
+        "CROWDED",
+        "RED OCEAN"
+      ]
+    }
+  ],
+  "relevance_about": "Rows a live run returned, with the fit the deterministic rule must give them. The first five are the GitHub rows behind the 1.1.0 sample report for \"AI receipt tracker for freelancers\" (retrieved 2026-12-08); the rest pin the rule's other branches.",
+  "relevance_cases": [
+    {
+      "idea": "AI receipt tracker for freelancers",
+      "query": "receipt tracker",
+      "name": "read-receipt-tracker",
+      "text": "轻量级消息已读追踪服务（Python + C++ 双实现），供 WeKit / WAuxiliary / WuYu / HChat 等第三方微信模块对接",
+      "expect": "unrelated"
+    },
+    {
+      "idea": "AI receipt tracker for freelancers",
+      "query": "receipt tracker",
+      "name": "japan-receipt-tracker-stack",
+      "text": "用 AI 辨識日文收據的旅行記帳工具（技術架構）",
+      "expect": "unverified"
+    },
+    {
+      "idea": "AI receipt tracker for freelancers",
+      "query": "receipt tracker",
+      "name": "receiptstracker",
+      "text": "A receipt tracking application based on the Yii framework.",
+      "expect": "direct"
+    },
+    {
+      "idea": "AI receipt tracker for freelancers",
+      "query": "receipt tracker",
+      "name": "receipt-tracker",
+      "text": "Складываем в базу чеки из магазинов, чтобы собирать статистику по ценам.",
+      "expect": "unverified"
+    },
+    {
+      "idea": "AI receipt tracker for freelancers",
+      "query": "receipt tracker",
+      "name": "PersonalAccountant",
+      "text": "PersonalAccountant centralizes receipt tracking by forwarding transaction emails from multiple accounts to one platform.",
+      "expect": "direct"
+    },
+    {
+      "idea": "habit tracker with streaks for students",
+      "query": "habit tracker",
+      "name": "Streaks",
+      "text": "Health & Fitness The to-do list that helps you form good habits.",
+      "expect": "adjacent"
+    },
+    {
+      "idea": "habit tracker with streaks for students",
+      "query": "habit tracker",
+      "name": "opentracker",
+      "text": "An open and free bittorrent tracker",
+      "expect": "unrelated"
+    },
+    {
+      "idea": "menu planner for couples",
+      "query": "menu planner",
+      "name": "Chess Clock",
+      "text": "Games A clock for two players.",
+      "expect": "unrelated"
+    },
+    {
+      "idea": "반려견 산책 기록 앱",
+      "query": "산책 기록",
+      "name": "펫로그",
+      "text": "라이프스타일 반려견과의 산책을 기록하세요",
+      "expect": "direct"
+    },
+    {
+      "idea": "반려견 산책 기록 앱",
+      "query": "산책 기록",
+      "name": "강아지 다이어리",
+      "text": "라이프스타일 우리 반려견 건강 일지",
+      "expect": "adjacent"
     }
   ]
 }
