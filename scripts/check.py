@@ -916,6 +916,36 @@ def annotate_relevance(queries, idea: str):
             item["relevance_reason"] = reason
 
 
+def judged_scope(idea: str, primary: str, candidates, queries):
+    """What the verdict actually covers, versus what the person asked about.
+
+    Words of the idea that are not in the baseline query ("couples" in
+    "menu planner for couples") were not part of the scored search. The niche
+    is only judged when retrieved rows mention one of those words.
+    """
+    if not idea or idea == ", ".join(candidates):
+        return {"judged": primary, "left_out": [], "niche_rows": None, "niche_on_hold": False}
+    base = [_stem(token) for token in _keyword_tokens(primary)]
+    left_out = [term for term in idea_terms(idea) if not _stem_hit(_stem(term), base, primary.lower())]
+    rows = 0
+    for query in queries:
+        if query.get("status") != "ok" or query.get("keyword") != primary:
+            continue
+        source = "itunes" if query.get("source") == "itunes" else query.get("source")
+        for item in _kept(query.get("items")):
+            name, text = _row_text(source, item)
+            norm = _relevance_text("%s %s" % (name, text))
+            stems = [_stem(token) for token in _TOKEN_RE.findall(norm)]
+            if any(_stem_hit(_stem(term), stems, norm) for term in left_out):
+                rows += 1
+    return {
+        "judged": primary,
+        "left_out": left_out,
+        "niche_rows": rows if left_out else None,
+        "niche_on_hold": bool(left_out) and rows == 0,
+    }
+
+
 def _kept(items):
     """Rows that may count toward a score: everything not judged unrelated."""
     return [item for item in items or [] if item.get("relevance") != "unrelated"]
@@ -1760,6 +1790,7 @@ def build_report(
         },
     }
 
+    scope = judged_scope(idea, primary, candidates, gh_queries + hn_queries + ios_queries)
     warnings = _build_warnings(sources, facts, primary, candidates, dev_mode, lang, bool(github_token))
     verdict["sources_ok"] = list(facts.get("_ok_sources") or [])
     verdict["sources_failed"] = [
@@ -1785,6 +1816,7 @@ def build_report(
             "keyword": primary,
             "rule": "first multi-word query that returned GitHub matches (Korean phrases: first in extraction order)",
         },
+        "scope": scope,
         "verdict": verdict,
         "components": verdict["components"],
         "facts": {key: value for key, value in facts.items() if not key.startswith("_")},
@@ -1929,6 +1961,9 @@ STRINGS = {
         "unmeasurable": "{value} - not measurable (free + subscription apps also show price 0); weight moved to the other signals",
         "coverage": "measured weight {p}%",
         "ma_paid_note": "Price 0 does not mean nobody pays: in-app subscriptions are invisible to this API, so 0 paid apps is reported as not measurable, not as no monetization.",
+        "scope": 'Judged scope: "{judged}". Words of the idea not in the scored search: {words}.',
+        "scope_hold": "No retrieved row mentions {words}, so this verdict covers \"{judged}\" in general; the niche call is on hold until you search for it (e.g. --keywords).",
+        "scope_rows": "{n} retrieved rows mention {words} (see the Fit column).",
         "fit": "Fit",
         "fit_labels": {"direct": "direct", "adjacent": "adjacent", "unrelated": "unrelated", "unverified": "unverified"},
         "fit_note": "Fit is a word-overlap rule against the idea: direct = names every word of the query, adjacent = shares another word of the idea, unverified = description in a script the rules cannot read (still scored), unrelated = listed here but left out of every score and of Key evidence.",
@@ -2051,6 +2086,9 @@ STRINGS = {
         "unmeasurable": "{value} - 측정 불가(무료+구독 앱도 가격 0으로 표시) · 가중치는 다른 신호로 재분배",
         "coverage": "측정된 가중치 {p}%",
         "ma_paid_note": "가격 0이 '아무도 돈을 안 낸다'는 뜻은 아닙니다. 인앱 구독은 이 API에 보이지 않으므로 유료 앱 0개는 '수익화 없음'이 아니라 '측정 불가'로 표시합니다.",
+        "scope": '실제로 판정한 범위: "{judged}". 점수에 쓴 검색에 들어가지 않은 아이디어의 단어: {words}.',
+        "scope_hold": "가져온 결과 중 {words}을(를) 언급한 행이 없습니다. 이 판정은 \"{judged}\" 전반에 대한 것이며, 니치 판정은 그 단어로 따로 검색하기 전까지 보류합니다(예: --keywords).",
+        "scope_rows": "가져온 결과 중 {n}건이 {words}을(를) 언급합니다(관련성 열 참고).",
         "fit": "관련성",
         "fit_labels": {"direct": "직접", "adjacent": "인접", "unrelated": "무관", "unverified": "미확인"},
         "fit_note": "관련성은 아이디어와의 단어 겹침 규칙입니다. 직접 = 검색어의 모든 단어를 담음, 인접 = 아이디어의 다른 단어를 공유, 미확인 = 규칙이 읽을 수 없는 문자로 된 설명(점수에는 포함), 무관 = 목록에는 보이지만 모든 점수와 핵심 근거에서 제외.",
@@ -2327,6 +2365,19 @@ def _key_evidence(report, labels):
     return bullets
 
 
+def _scope_lines(report, labels):
+    scope = report.get("scope") or {}
+    if not scope.get("left_out"):
+        return []
+    words = ", ".join('"%s"' % word for word in scope["left_out"])
+    line = labels["scope"].format(judged=scope["judged"], words=words)
+    if scope.get("niche_on_hold"):
+        line += " " + labels["scope_hold"].format(judged=scope["judged"], words=words)
+    else:
+        line += " " + labels["scope_rows"].format(n=scope.get("niche_rows") or 0, words=words)
+    return ["> " + line, ""]
+
+
 def _gist(description):
     """First 80 characters of a description, so a reader can judge the row at a glance."""
     text = clip(description or "", 80)
@@ -2382,6 +2433,7 @@ def render_markdown(report):
         )
     )
     lines.append("")
+    lines.extend(_scope_lines(report, labels))
     failed = [SOURCE_LABELS.get(name, name) for name in verdict.get("sources_failed") or []]
     answered = [SOURCE_LABELS.get(name, name) for name in verdict.get("sources_ok") or []]
     lines.append(
@@ -2608,6 +2660,7 @@ def render_text(report):
         )
     )
     lines.append('%s: "%s"' % (labels["baseline"], report["baseline"]["keyword"]))
+    lines.extend(line[2:] for line in _scope_lines(report, labels) if line)
     lines.append("")
 
     github = _find_query(sources["github"]["queries"], report["baseline"]["keyword"])

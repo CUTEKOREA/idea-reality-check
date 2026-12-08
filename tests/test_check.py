@@ -729,6 +729,38 @@ class RelevanceTests(unittest.TestCase):
         self.assertEqual(report["facts"]["hn_max_engagement"], 4)
 
 
+class ScopeTests(unittest.TestCase):
+    def test_modifier_left_out_of_the_search_puts_the_niche_on_hold(self):
+        def github(keyword, *args, **kwargs):
+            return ok_query("github", keyword, 30, [github_item("a/menu-planner", description="Weekly menu planner")])
+
+        with FakeProviders(github=github):
+            report = check.build_report("menu planner for couples", ["menu planner"], lang="en", timeout=5)
+        scope = report["scope"]
+        self.assertEqual(scope["judged"], "menu planner")
+        self.assertEqual(scope["left_out"], ["couples"])
+        self.assertTrue(scope["niche_on_hold"])
+        markdown = check.render_markdown(report)
+        self.assertIn('Judged scope: "menu planner"', markdown)
+        self.assertIn("niche call is on hold", markdown)
+
+    def test_niche_rows_are_counted_when_rows_mention_the_modifier(self):
+        def github(keyword, *args, **kwargs):
+            return ok_query("github", keyword, 30, [github_item("a/menu-planner", description="Menu planner for couples")])
+
+        with FakeProviders(github=github):
+            report = check.build_report("menu planner for couples", ["menu planner"], lang="ko", timeout=5)
+        self.assertFalse(report["scope"]["niche_on_hold"])
+        self.assertEqual(report["scope"]["niche_rows"], 1)
+        self.assertIn("실제로 판정한 범위", check.render_markdown(report))
+
+    def test_keywords_only_run_has_no_scope_line(self):
+        with FakeProviders():
+            report = check.build_report("receipt tracker, receipt", ["receipt tracker", "receipt"], lang="en", timeout=5)
+        self.assertEqual(report["scope"]["left_out"], [])
+        self.assertNotIn("Judged scope", check.render_markdown(report))
+
+
 # ---------------------------------------------------------------------------
 # Rendering
 # ---------------------------------------------------------------------------
