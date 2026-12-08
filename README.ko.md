@@ -1,6 +1,6 @@
-# idea-reality-check (한국어 안내)
+![idea-reality-check — 만들기 전에, 누가 이미 만들었는지부터](assets/banner.jpg)
 
-[English README](README.md)
+[English README](README.md) · **한국어**
 
 **만들기 전에, 누가 이미 만들었는지부터.** 아이디어 한 줄을 넣으면 GitHub·Hacker News·App Store·npm/PyPI에서 이미 있는 제품을 찾아, 시장이 얼마나 붐비는지 점수로 보여 줍니다. 모든 숫자에는 출처 URL이 붙습니다.
 
