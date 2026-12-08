@@ -234,6 +234,9 @@ def bare_facts(**overrides):
         "ios_max_ratings": None,
         "ios_paid_apps": None,
         "ios_rated_apps": None,
+        "ios_relevant_apps": None,
+        "ios_established_apps": None,
+        "github_established": None,
         "npm_total": None,
         "package_names": [],
         "_ok_sources": [],
@@ -259,6 +262,9 @@ class ScoringTests(unittest.TestCase):
                 hn_total=1,
                 hn_max_engagement=0,
                 ios_app_count=1,
+                ios_relevant_apps=1,
+                ios_established_apps=0,
+                github_established=0,
                 ios_max_ratings=2,
                 ios_paid_apps=0,
                 _ok_sources=["github"],
@@ -279,6 +285,9 @@ class ScoringTests(unittest.TestCase):
                 hn_total=5000,
                 hn_max_engagement=2000,
                 ios_app_count=20,
+                ios_relevant_apps=12,
+                ios_established_apps=6,
+                github_established=4,
                 ios_max_ratings=900000,
                 ios_paid_apps=4,
                 _ok_sources=["github", "hackernews", "appstore"],
@@ -347,6 +356,38 @@ class ScoringTests(unittest.TestCase):
             with FakeProviders():
                 report = check.build_report("AI receipt tracker", ["receipt tracker"], lang=lang, timeout=5)
             self.assertIn(phrase, check.render_markdown(report))
+
+    def test_no_raw_number_feeds_both_scores(self):
+        verdict = check.score_facts(bare_facts(github_total=10, github_top_stars=10, github_established=0, github_recent_ratio=0.5, ios_relevant_apps=3, ios_established_apps=1, ios_max_ratings=5000, _ok_sources=["github", "appstore"], _evidence_items=8))
+        sat_bases = {component["basis_key"] for component in verdict["components"]["saturation"]}
+        real_bases = {component["basis_key"] for component in verdict["components"]["reality"]}
+        self.assertEqual(sat_bases & real_bases, set())
+
+    def test_established_players_and_archived_repos(self):
+        items = [
+            github_item("a/receipt-tracker", stars=500),
+            github_item("b/receipt-tracker", stars=900),
+            github_item("c/receipt-tracker", stars=20),
+        ]
+        items[1]["archived"] = True
+        apps = [ios_item("Receipt Tracker A", ratings=5000), ios_item("Receipt Tracker B", ratings=10)]
+        for item in items + apps:
+            item["relevance"] = "direct"
+        facts = check.build_facts("receipt tracker", [ok_query("github", "receipt tracker", 3, items)], [], [ok_query("itunes", "receipt tracker", 2, apps)], [], [], now=NOW)
+        self.assertEqual(facts["github_established"], 1)
+        self.assertEqual(facts["ios_relevant_apps"], 2)
+        self.assertEqual(facts["ios_established_apps"], 1)
+
+    def test_github_search_leaves_out_archived_repos(self):
+        captured = {}
+
+        def fake_get(url, **kwargs):
+            captured["url"] = url
+            return {"total_count": 0, "items": []}
+
+        with mock.patch.object(check, "http_get_json", fake_get):
+            check.github_query("receipt tracker")
+        self.assertIn("archived%3Afalse", captured["url"])
 
     def test_tier_thresholds(self):
         self.assertEqual(check.tier_for(None), "UNKNOWN")

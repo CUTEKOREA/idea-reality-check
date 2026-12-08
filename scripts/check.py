@@ -520,13 +520,15 @@ def github_query(keyword: str, timeout: float = DEFAULT_TIMEOUT, per_page: int =
     """GitHub repository search, phrase-narrowed to name/description.
 
     A multi-word keyword is quoted so "receipt tracker" does not match every
-    repository that mentions receipt and tracker anywhere.
+    repository that mentions receipt and tracker anywhere. Archived
+    repositories are left out (archived:false): a read-only project is not a
+    competitor in the market today.
     """
     phrase = keyword.replace('"', "").strip()
     if " " in phrase:
-        search = '"%s" in:name,description' % phrase
+        search = '"%s" in:name,description archived:false' % phrase
     else:
-        search = "%s in:name,description" % phrase
+        search = "%s in:name,description archived:false" % phrase
     params = urllib.parse.urlencode(
         {"q": search, "sort": "stars", "order": "desc", "per_page": per_page}
     )
@@ -940,12 +942,19 @@ def _fmt_int(value) -> str:
 # Scoring: transparent, rule-based, and null when evidence is missing
 # ---------------------------------------------------------------------------
 
+# Saturation counts how many players there are; the reality signal measures how
+# far the strongest one got. No raw number feeds both: top-repo stars and the
+# most-rated app's ratings are reality inputs only, while saturation counts
+# established players (repos with >= 100 stars, apps with >= 1,000 ratings).
+ESTABLISHED_REPO_STARS = 100
+ESTABLISHED_APP_RATINGS = 1000
+
 SATURATION_WEIGHTS = {
-    "GitHub breadth": 0.26,
-    "GitHub depth": 0.20,
+    "GitHub breadth": 0.22,
+    "GitHub established repos": 0.14,
     "Hacker News volume": 0.14,
-    "App Store presence": 0.16,
-    "App Store traction": 0.24,
+    "App Store presence": 0.20,
+    "App Store established apps": 0.30,
 }
 
 REALITY_WEIGHTS = {
@@ -1039,12 +1048,13 @@ def score_facts(facts):
             "gh_total",
         ),
         _component(
-            "GitHub depth",
-            SATURATION_WEIGHTS["GitHub depth"],
-            _ratio_log(facts.get("github_top_stars"), 20000),
-            facts.get("github_top_stars"),
-            "stars",
-            "gh_stars",
+            "GitHub established repos",
+            SATURATION_WEIGHTS["GitHub established repos"],
+            # Out of the returned rows (default 5), so 3 established repos is full.
+            None if facts.get("github_established") is None else min(1.0, facts["github_established"] / 3.0),
+            facts.get("github_established"),
+            "repos_est",
+            "gh_established",
         ),
         _component(
             "Hacker News volume",
@@ -1059,18 +1069,20 @@ def score_facts(facts):
         _component(
             "App Store presence",
             SATURATION_WEIGHTS["App Store presence"],
-            None if facts.get("ios_app_count") is None else min(1.0, float(facts["ios_app_count"]) / 8.0),
-            facts.get("ios_app_count"),
-            "apps",
-            "ios_count",
+            # iTunes fills its 20 slots for almost any phrase, so the raw
+            # resultCount saturated at 8; only rows not judged unrelated count, out of 10.
+            None if facts.get("ios_relevant_apps") is None else min(1.0, facts["ios_relevant_apps"] / 10.0),
+            facts.get("ios_relevant_apps"),
+            "apps_rel",
+            "ios_relevant",
         ),
         _component(
-            "App Store traction",
-            SATURATION_WEIGHTS["App Store traction"],
-            _ratio_log(facts.get("ios_max_ratings"), 20000),
-            facts.get("ios_max_ratings"),
-            "ratings",
-            "ios_ratings",
+            "App Store established apps",
+            SATURATION_WEIGHTS["App Store established apps"],
+            None if facts.get("ios_established_apps") is None else min(1.0, facts["ios_established_apps"] / 5.0),
+            facts.get("ios_established_apps"),
+            "apps_est",
+            "ios_established",
         ),
     ]
 
@@ -1243,6 +1255,7 @@ def build_facts(primary, gh_queries, hn_queries, ios_queries, npm_queries, name_
         "github_direct_matches": None,
         "github_returned": None,
         "github_excluded_unrelated": None,
+        "github_established": None,
         "hn_total": None,
         "hn_max_engagement": None,
         "hn_recent_share": None,
@@ -1254,6 +1267,8 @@ def build_facts(primary, gh_queries, hn_queries, ios_queries, npm_queries, name_
         "ios_rated_apps": None,
         "ios_excluded_unrelated": None,
         "ios_returned": None,
+        "ios_relevant_apps": None,
+        "ios_established_apps": None,
         "npm_total": None,
         "package_names": [],
         "_ok_sources": [],
@@ -1274,6 +1289,9 @@ def build_facts(primary, gh_queries, hn_queries, ios_queries, npm_queries, name_
         else:
             # Nothing returned: 0. Everything returned was unrelated: not measured.
             facts["github_recent_ratio"] = None if returned else 0.0
+        facts["github_established"] = sum(
+            1 for item in items if not item.get("archived") and item["stars"] >= ESTABLISHED_REPO_STARS
+        )
         facts["github_direct_matches"] = sum(
             1 for item in items if _name_matches((item.get("name") or "").split("/")[-1], tokens)
         )
@@ -1315,6 +1333,8 @@ def build_facts(primary, gh_queries, hn_queries, ios_queries, npm_queries, name_
         # No app carried the field at all: unverified, not zero.
         facts["ios_max_ratings"] = max(ratings) if ratings else (0 if not ios_items else None)
         facts["ios_excluded_unrelated"] = ios_returned - len(ios_items)
+        facts["ios_relevant_apps"] = len(ios_items)
+        facts["ios_established_apps"] = sum(1 for count in ratings if count >= ESTABLISHED_APP_RATINGS)
         facts["ios_returned"] = ios_returned
         facts["ios_paid_apps"] = sum(1 for price in prices if price > 0) if prices or not ios_items else None
         facts["ios_rated_apps"] = sum(1 for count in ratings if count > 0)
@@ -1826,12 +1846,16 @@ STRINGS = {
             "ratio": "{p}% of top repos pushed in the last 365 days",
             "points": "{n} points+comments (top story)",
             "paid": "{n} paid apps found",
+            "repos_est": "{n} repos with 100+ stars",
+            "apps_rel": "{n} related apps",
+            "apps_est": "{n} apps with 1,000+ ratings",
         },
         "comp_names": {
             "GitHub breadth": "GitHub breadth",
-            "GitHub depth": "GitHub depth",
+            "GitHub established repos": "GitHub established repos",
             "Hacker News volume": "Hacker News volume",
             "App Store presence": "App Store presence",
+            "App Store established apps": "App Store established apps",
             "App Store traction": "App Store traction",
             "GitHub traction": "GitHub traction",
             "GitHub momentum": "GitHub momentum",
@@ -1847,6 +1871,9 @@ STRINGS = {
             "gh_pushed": "pushed_at of the returned repositories",
             "hn_engagement": "points + num_comments of the most-engaged story",
             "ios_paid": "iTunes price > 0 among returned apps",
+            "gh_established": "returned repos (not unrelated, not archived) with 100+ stars; 3 = full",
+            "ios_relevant": "returned apps not judged unrelated; 10 = full",
+            "ios_established": "related apps with 1,000+ userRatingCount; 5 = full",
         },
         "repo": "Repository",
         "stars": "Stars",
@@ -1941,12 +1968,16 @@ STRINGS = {
             "ratio": "최근 365일 내 푸시 {p}%",
             "points": "{n} 포인트+댓글 (최고 스토리)",
             "paid": "유료 앱 {n}개",
+            "repos_est": "스타 100+ 저장소 {n}개",
+            "apps_rel": "관련 앱 {n}개",
+            "apps_est": "평가 1,000+ 앱 {n}개",
         },
         "comp_names": {
             "GitHub breadth": "GitHub 폭",
-            "GitHub depth": "GitHub 깊이",
+            "GitHub established repos": "GitHub 자리 잡은 저장소",
             "Hacker News volume": "Hacker News 언급량",
             "App Store presence": "App Store 존재",
+            "App Store established apps": "App Store 자리 잡은 앱",
             "App Store traction": "App Store 견인력",
             "GitHub traction": "GitHub 견인력",
             "GitHub momentum": "GitHub 최근 활동",
@@ -1962,6 +1993,9 @@ STRINGS = {
             "gh_pushed": "반환된 저장소들의 pushed_at",
             "hn_engagement": "최고 관여 스토리의 points + num_comments",
             "ios_paid": "반환된 앱 중 iTunes price > 0",
+            "gh_established": "반환 저장소 중 무관·보관 제외, 스타 100개 이상 (3개 = 만점)",
+            "ios_relevant": "반환된 앱 중 무관이 아닌 앱 (10개 = 만점)",
+            "ios_established": "관련 앱 중 userRatingCount 1,000건 이상 (5개 = 만점)",
         },
         "repo": "저장소",
         "stars": "스타",
