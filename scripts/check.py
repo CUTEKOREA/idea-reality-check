@@ -36,7 +36,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 USER_AGENT = (
     "idea-reality-check/%s (+https://github.com/CUTEKOREA/idea-reality-check)" % __version__
