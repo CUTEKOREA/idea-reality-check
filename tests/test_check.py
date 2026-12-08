@@ -600,6 +600,72 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(any("Package name already taken" in warning for warning in report["warnings"]))
 
 
+class RelevanceTests(unittest.TestCase):
+    IDEA = "AI receipt tracker for freelancers"
+
+    def test_read_receipt_is_a_false_friend(self):
+        label, reason = check.classify_relevance(
+            "read-receipt-tracker", "轻量级消息已读追踪服务，供 WeKit 等第三方微信模块对接", "receipt tracker", self.IDEA
+        )
+        self.assertEqual(label, "unrelated")
+        self.assertIn("read receipt", reason)
+
+    def test_trap_does_not_fire_when_the_idea_uses_the_phrase(self):
+        label, _ = check.classify_relevance("read-receipt-tracker", "Track read receipts in chat", "read receipt", "read receipt tracker for chat")
+        self.assertEqual(label, "direct")
+
+    def test_foreign_script_description_is_unverified(self):
+        label, _ = check.classify_relevance("japan-receipt-tracker-stack", "用 AI 辨識日文收據的旅行記帳工具", "receipt tracker", self.IDEA)
+        self.assertEqual(label, "unverified")
+
+    def test_phrase_words_in_description_are_direct(self):
+        label, _ = check.classify_relevance("PersonalAccountant", "centralizes receipt tracking by forwarding emails", "receipt tracker", self.IDEA)
+        self.assertEqual(label, "direct")
+
+    def test_shared_idea_word_is_adjacent(self):
+        label, reason = check.classify_relevance("Freelance invoices", "Invoices for freelancers", "receipt tracker", self.IDEA)
+        self.assertEqual(label, "adjacent")
+        self.assertIn("freelanc", reason)
+
+    def test_no_shared_word_is_unrelated(self):
+        label, _ = check.classify_relevance("Intuit QuickBooks for Business", "Business", "receipt tracker", self.IDEA)
+        self.assertEqual(label, "unrelated")
+
+    def test_korean_words_match_inside_inflected_text(self):
+        label, _ = check.classify_relevance("우리집 식단관리", "식단을 관리하는 앱", "식단 관리", "부부 식단 관리 앱")
+        self.assertEqual(label, "direct")
+
+    def test_unrelated_rows_leave_the_score_but_stay_in_json(self):
+        def github(keyword, *args, **kwargs):
+            items = [
+                github_item("x/read-receipt-tracker", stars=5000, description="WeChat read receipt tracker"),
+                github_item("y/receipt-tracker", stars=12, description="Receipt tracker for freelancers"),
+            ]
+            return ok_query("github", keyword, 40, items)
+
+        with FakeProviders(github=github):
+            report = check.build_report(self.IDEA, ["receipt tracker"], lang="en", timeout=5)
+        facts = report["facts"]
+        self.assertEqual(facts["github_top_stars"], 12)
+        self.assertEqual(facts["github_excluded_unrelated"], 1)
+        raw = report["sources"]["github"]["queries"][0]["items"]
+        self.assertEqual([item["relevance"] for item in raw], ["unrelated", "direct"])
+        markdown = check.render_markdown(report)
+        key = markdown.split("**Key evidence**")[1].split("**Saturation")[0]
+        self.assertIn("y/receipt-tracker", key)
+        self.assertNotIn("read-receipt", key)
+        self.assertIn('"Receipt tracker for freelancers"', key)
+        self.assertIn("1 of 2 returned rows judged unrelated", markdown)
+
+    def test_unrelated_hn_story_gets_no_engagement_score(self):
+        def hn(keyword, *args, **kwargs):
+            return ok_query("hackernews", keyword, 2, [hn_item("Show HN: a chess engine in Rust", 900, 300), hn_item("Receipt tracker for freelancers", 3, 1)])
+
+        with FakeProviders(hn=hn):
+            report = check.build_report(self.IDEA, ["receipt tracker"], lang="en", timeout=5)
+        self.assertEqual(report["facts"]["hn_max_engagement"], 4)
+
+
 # ---------------------------------------------------------------------------
 # Rendering
 # ---------------------------------------------------------------------------

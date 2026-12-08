@@ -651,6 +651,7 @@ def itunes_query(keyword: str, timeout: float = DEFAULT_TIMEOUT, country: str = 
                 "url": item.get("trackViewUrl") or "",
                 "updated_at": item.get("currentVersionReleaseDate"),
                 "genre": item.get("primaryGenreName"),
+                "description": clip(item.get("description") or "", 300),
             }
         )
     query["items"] = items
@@ -780,6 +781,150 @@ def _name_matches(name: str, tokens) -> bool:
         return False
     flat = re.sub(r"[^0-9a-z\uac00-\ud7a3]+", " ", (name or "").lower())
     return all(token in flat for token in tokens)
+
+
+# ---------------------------------------------------------------------------
+# Relevance: is a returned row the same product or market as the idea?
+# ---------------------------------------------------------------------------
+
+RELEVANCE_LABELS = ("direct", "adjacent", "unrelated", "unverified")
+RELEVANCE_RANK = {"direct": 3, "adjacent": 2, "unverified": 1, "unrelated": 0}
+
+# Phrases that contain a common product word but name a different thing
+# ("read receipt" is a chat feature, not a receipt for an expense). A row that
+# carries one is "unrelated" unless the idea itself uses the phrase.
+# shortcut: hand-kept list; add a pair when a live run shows a new false friend.
+SENSE_TRAPS = (
+    "read receipt",
+    "torrent tracker",
+    "bittorrent tracker",
+    "issue tracker",
+    "bug tracker",
+    "gps tracker",
+)
+
+_STEM_SUFFIXES = ("ings", "ers", "ing", "ies", "es", "er", "ed", "s")
+
+
+def _stem(token: str) -> str:
+    """Crude English stem so tracker/tracking/trackers and receipt/receipts meet."""
+    if not token or not token.isascii():
+        return token
+    for suffix in _STEM_SUFFIXES:
+        if token.endswith(suffix) and len(token) - len(suffix) >= 4:
+            return token[: -len(suffix)]
+    return token
+
+
+def _relevance_text(text: str) -> str:
+    text = re.sub(r"([a-z])([A-Z])", r"\1 \2", text or "")
+    return unicodedata.normalize("NFKC", text).lower()
+
+
+def _stem_hit(stem: str, stems, norm: str) -> bool:
+    if not stem:
+        return False
+    if not stem.isascii():
+        return stem in norm  # Hangul: particles attach, so match inside words
+    for other in stems:
+        if other == stem:
+            return True
+        if len(stem) >= 4 and len(other) >= 4 and (other.startswith(stem) or stem.startswith(other)):
+            return True
+    return False
+
+
+def _foreign_script(text: str) -> bool:
+    """True when most letters are neither Latin nor Hangul (rules cannot read it)."""
+    latin = hangul = other = 0
+    for char in text or "":
+        if not char.isalpha():
+            continue
+        if char.isascii():
+            latin += 1
+        elif "\uac00" <= char <= "\ud7a3":
+            hangul += 1
+        else:
+            other += 1
+    return other > latin + hangul
+
+
+def idea_terms(idea: str):
+    """Content words of the whole idea, in order (stopwords and category labels dropped)."""
+    terms = []
+    for run in _word_runs(idea):
+        for token in run:
+            if token not in terms:
+                terms.append(token)
+    return terms
+
+
+def classify_relevance(name: str, text: str, phrase: str, idea: str):
+    """Deterministic fit of one returned row: direct, adjacent, unrelated, unverified.
+
+    direct     every word of the searched phrase appears in the row's name or text
+    adjacent   the row shares at least one other word of the idea
+    unrelated  a false-friend phrase (SENSE_TRAPS), or no shared word at all
+    unverified the description is in a script the rules cannot read
+    Returns (label, reason).
+    """
+    norm = _relevance_text("%s %s" % (name or "", text or ""))
+    stems = [_stem(token) for token in _TOKEN_RE.findall(norm)]
+    phrase_stems = [_stem(token) for token in _keyword_tokens(phrase)]
+    idea_stems = [_stem(token) for token in idea_terms(idea)]
+    idea_norm = " ".join(idea_stems + phrase_stems)
+    for trap in SENSE_TRAPS:
+        trap_stems = [_stem(word) for word in trap.split()]
+        if not any(stem in phrase_stems for stem in trap_stems):
+            continue
+        joined = " ".join(stems)
+        if " ".join(trap_stems) in joined and " ".join(trap_stems) not in idea_norm:
+            return "unrelated", 'contains "%s", a different product' % trap
+    if text and _foreign_script(text):
+        return "unverified", "description is in a script these rules cannot read"
+    if phrase_stems and all(_stem_hit(stem, stems, norm) for stem in phrase_stems):
+        return "direct", "names every word of the searched phrase"
+    shared = [stem for stem in idea_stems + phrase_stems if _stem_hit(stem, stems, norm)]
+    if shared:
+        return "adjacent", "shares: %s" % ", ".join(sorted(set(shared)))
+    return "unrelated", "shares no word with the idea"
+
+
+def _row_text(source: str, item):
+    """(name, text) a row is judged on: the repo name without its owner, a story title, an app."""
+    if source == "github":
+        return (item.get("name") or "").split("/")[-1], item.get("description") or ""
+    if source == "hackernews":
+        return item.get("title") or "", ""
+    return item.get("name") or "", " ".join(
+        part for part in (item.get("genre"), item.get("description")) if part
+    )
+
+
+def annotate_relevance(queries, idea: str):
+    """Tag every returned row in place with relevance + reason; raw rows stay intact."""
+    for query in queries or []:
+        if query.get("status") != "ok":
+            continue
+        source = "itunes" if query.get("source") == "itunes" else query.get("source")
+        for item in query.get("items") or []:
+            name, text = _row_text(source, item)
+            label, reason = classify_relevance(name, text, query.get("keyword") or "", idea)
+            item["relevance"] = label
+            item["relevance_reason"] = reason
+
+
+def _kept(items):
+    """Rows that may count toward a score: everything not judged unrelated."""
+    return [item for item in items or [] if item.get("relevance") != "unrelated"]
+
+
+def _best(items, key):
+    """Strongest row, preferring verified fit over raw size."""
+    kept = _kept(items)
+    if not kept:
+        return None
+    return max(kept, key=lambda item: (RELEVANCE_RANK.get(item.get("relevance"), 1) >= 2, key(item)))
 
 
 def _fmt_int(value) -> str:
@@ -1078,14 +1223,18 @@ def build_facts(primary, gh_queries, hn_queries, ios_queries, npm_queries, name_
         "github_recent_ratio": None,
         "github_direct_matches": None,
         "github_returned": None,
+        "github_excluded_unrelated": None,
         "hn_total": None,
         "hn_max_engagement": None,
         "hn_recent_share": None,
         "hn_returned": None,
+        "hn_excluded_unrelated": None,
         "ios_app_count": None,
         "ios_max_ratings": None,
         "ios_paid_apps": None,
         "ios_rated_apps": None,
+        "ios_excluded_unrelated": None,
+        "ios_returned": None,
         "npm_total": None,
         "package_names": [],
         "_ok_sources": [],
@@ -1094,15 +1243,18 @@ def build_facts(primary, gh_queries, hn_queries, ios_queries, npm_queries, name_
 
     github = _find_query(gh_queries, primary)
     if github and github.get("status") == "ok":
-        items = github.get("items") or []
+        returned = github.get("items") or []
+        items = _kept(returned)
         facts["github_total"] = github.get("total")
-        facts["github_returned"] = len(items)
+        facts["github_returned"] = len(returned)
+        facts["github_excluded_unrelated"] = len(returned) - len(items)
         facts["github_top_stars"] = max([item["stars"] for item in items], default=0)
         if items:
             fresh = [item for item in items if _within_days(item.get("pushed_at"), 365, now)]
             facts["github_recent_ratio"] = round(len(fresh) / float(len(items)), 3)
         else:
-            facts["github_recent_ratio"] = 0.0
+            # Nothing returned: 0. Everything returned was unrelated: not measured.
+            facts["github_recent_ratio"] = None if returned else 0.0
         facts["github_direct_matches"] = sum(
             1 for item in items if _name_matches((item.get("name") or "").split("/")[-1], tokens)
         )
@@ -1111,9 +1263,11 @@ def build_facts(primary, gh_queries, hn_queries, ios_queries, npm_queries, name_
 
     hackernews = _find_query(hn_queries, primary)
     if hackernews and hackernews.get("status") == "ok":
-        items = hackernews.get("items") or []
+        returned = hackernews.get("items") or []
+        items = _kept(returned)
         facts["hn_total"] = hackernews.get("total")
-        facts["hn_returned"] = len(items)
+        facts["hn_returned"] = len(returned)
+        facts["hn_excluded_unrelated"] = len(returned) - len(items)
         facts["hn_max_engagement"] = max(
             [item["points"] + item["comments"] for item in items], default=0
         )
@@ -1121,7 +1275,7 @@ def build_facts(primary, gh_queries, hn_queries, ios_queries, npm_queries, name_
             recent = [item for item in items if _within_days(item.get("created_at"), 730, now)]
             facts["hn_recent_share"] = round(len(recent) / float(len(items)), 3)
         else:
-            facts["hn_recent_share"] = 0.0
+            facts["hn_recent_share"] = None if returned else 0.0
         facts["_ok_sources"].append("hackernews")
         facts["_evidence_items"] += len(items)
 
@@ -1133,12 +1287,16 @@ def build_facts(primary, gh_queries, hn_queries, ios_queries, npm_queries, name_
             ios_ok = True
             ios_counts.append(query.get("total") or 0)
             ios_items.extend(query.get("items") or [])
+    ios_returned = len(ios_items)
+    ios_items = _kept(ios_items)
     if ios_ok:
         facts["ios_app_count"] = max(ios_counts) if ios_counts else 0
         ratings = [item["ratings"] for item in ios_items if item.get("ratings") is not None]
         prices = [item["price"] for item in ios_items if item.get("price") is not None]
         # No app carried the field at all: unverified, not zero.
         facts["ios_max_ratings"] = max(ratings) if ratings else (0 if not ios_items else None)
+        facts["ios_excluded_unrelated"] = ios_returned - len(ios_items)
+        facts["ios_returned"] = ios_returned
         facts["ios_paid_apps"] = sum(1 for price in prices if price > 0) if prices or not ios_items else None
         facts["ios_rated_apps"] = sum(1 for count in ratings if count > 0)
         facts["_ok_sources"].append("appstore")
@@ -1455,6 +1613,7 @@ METHOD_LIMITS_EN = [
     "Scores are a deterministic function of the counts shown in this report. Change --limit or --keywords and the numbers change; nothing is a prediction of success.",
     "A free app with in-app subscriptions shows price 0 in the iTunes API: 'paid apps' detects upfront pricing only, never subscription revenue.",
     "Sources without a free public API (Product Hunt, BetaList, Disquiet, Flippa, Acquire.com, fello) are listed as manual checks and were NOT counted in the score.",
+    "Each returned row gets a fit label (direct / adjacent / unrelated / unverified) from a fixed word-overlap rule, not from reading it. Unrelated rows stay in --json and in the tables but count toward no score; index totals (total_count, nbHits) cannot be filtered this way.",
 ]
 
 METHOD_LIMITS_KO = [
@@ -1464,6 +1623,7 @@ METHOD_LIMITS_KO = [
     "점수는 이 보고서에 표시된 수치로만 계산되는 결정론적 함수입니다. --limit·--keywords를 바꾸면 점수도 바뀌며, 성공 예측이 아닙니다.",
     "인앱 구독이 있는 무료 앱은 iTunes API에서 가격 0으로 나옵니다. '유료 앱' 수는 선불 가격만 감지하며 구독 매출은 알 수 없습니다.",
     "무료 공개 API가 없는 곳(Product Hunt, BetaList, Disquiet, Flippa, Acquire.com, fello)은 수동 확인 목록으로만 제공하며 점수에 넣지 않았습니다.",
+    "반환된 각 행에는 고정된 단어 겹침 규칙으로 관련성(직접·인접·무관·미확인)을 붙입니다. 내용을 읽고 판단한 것이 아닙니다. 무관 행은 --json과 표에는 남지만 어떤 점수에도 들어가지 않으며, 색인 총계(total_count, nbHits)는 이 방식으로 거를 수 없습니다.",
 ]
 
 
@@ -1525,6 +1685,8 @@ def build_report(
     ios_queries = [
         _safe_call(itunes_query, primary, timeout, country, max(20, limit)) for country in countries
     ]
+
+    annotate_relevance(gh_queries + hn_queries + ios_queries, idea or " ".join(candidates))
 
     if dev is None:
         dev_mode, dev_reason = detect_dev_mode(idea, candidates)
@@ -1718,6 +1880,10 @@ STRINGS = {
         "sat_table": "Saturation {score} - how crowded the space is",
         "reality_table": "Reality signal {score} - how much demand is proven",
         "web_search": "Web search (paste into your search tool)",
+        "fit": "Fit",
+        "fit_labels": {"direct": "direct", "adjacent": "adjacent", "unrelated": "unrelated", "unverified": "unverified"},
+        "fit_note": "Fit is a word-overlap rule against the idea: direct = names every word of the query, adjacent = shares another word of the idea, unverified = description in a script the rules cannot read (still scored), unrelated = listed here but left out of every score and of Key evidence.",
+        "excluded": "{n} of {total} returned rows judged unrelated and left out of the score",
     },
     "ko": {
         "title": "아이디어 실현성 점검",
@@ -1826,6 +1992,10 @@ STRINGS = {
         "sat_table": "포화도 {score} - 공간이 얼마나 붐비는가",
         "reality_table": "실수요 신호 {score} - 수요가 얼마나 증명됐는가",
         "web_search": "웹 검색어(검색 도구에 그대로 붙여 넣기)",
+        "fit": "관련성",
+        "fit_labels": {"direct": "직접", "adjacent": "인접", "unrelated": "무관", "unverified": "미확인"},
+        "fit_note": "관련성은 아이디어와의 단어 겹침 규칙입니다. 직접 = 검색어의 모든 단어를 담음, 인접 = 아이디어의 다른 단어를 공유, 미확인 = 규칙이 읽을 수 없는 문자로 된 설명(점수에는 포함), 무관 = 목록에는 보이지만 모든 점수와 핵심 근거에서 제외.",
+        "excluded": "반환된 {total}건 중 {n}건은 무관으로 판정해 점수에서 뺐습니다",
     },
 }
 
@@ -1874,6 +2044,11 @@ def _render_component_table(components, labels):
     )
 
 
+def _fit(item, labels):
+    label = item.get("relevance")
+    return labels["fit_labels"].get(label, label) if label else "-"
+
+
 def _render_github(block, labels, primary=None):
     lines = []
     for query in block["queries"]:
@@ -1898,11 +2073,12 @@ def _render_github(block, labels, primary=None):
                         "[%s](%s)" % (item["name"], item["url"]),
                         _fmt_int(item["stars"]),
                         (item.get("pushed_at") or "")[:10],
+                        _fit(item, labels),
                         item.get("description") or "",
                     ]
                 )
             lines.extend(
-                _table([labels["repo"], labels["stars"], labels["pushed"], labels["what"]], rows)
+                _table([labels["repo"], labels["stars"], labels["pushed"], labels["fit"], labels["what"]], rows)
             )
         lines.append("")
         lines.append("_source: `%s`_" % query.get("endpoint"))
@@ -1934,10 +2110,11 @@ def _render_hn(block, labels, primary=None):
                         _fmt_int(item["points"]),
                         _fmt_int(item["comments"]),
                         (item.get("created_at") or "")[:10],
+                        _fit(item, labels),
                     ]
                 )
             lines.extend(
-                _table([labels["story"], labels["points"], labels["comments"], labels["date"]], rows)
+                _table([labels["story"], labels["points"], labels["comments"], labels["date"], labels["fit"]], rows)
             )
         lines.append("")
         lines.append("_source: `%s`_" % query.get("endpoint"))
@@ -1971,9 +2148,12 @@ def _render_itunes(block, labels):
                         rating,
                         _fmt_int(item.get("ratings")),
                         price,
+                        _fit(item, labels),
                     ]
                 )
-            lines.extend(_table([labels["app"], labels["rating"], labels["ratings"], labels["price"]], rows))
+            lines.extend(
+                _table([labels["app"], labels["rating"], labels["ratings"], labels["price"], labels["fit"]], rows)
+            )
         lines.append("")
         lines.append("_source: `%s`_" % query.get("endpoint"))
         lines.append("")
@@ -2054,32 +2234,41 @@ def _key_evidence(report, labels):
     bullets = []
     github = _find_query(sources["github"]["queries"], primary) or {}
     repos = (github.get("items") or []) if github.get("status") == "ok" else []
-    if repos:
-        top = max(repos, key=lambda item: item["stars"])
+    top = _best(repos, lambda item: item["stars"])
+    if top:
         bullets.append(
-            "- %s: [%s](%s) - ★ %s, %s %s"
-            % (labels["top_repo"], top["name"], top["url"], _fmt_int(top["stars"]), labels["pushed"].lower(), (top.get("pushed_at") or "n/a")[:10])
+            "- %s: [%s](%s) - ★ %s, %s %s, %s %s%s"
+            % (labels["top_repo"], top["name"], top["url"], _fmt_int(top["stars"]), labels["pushed"].lower(), (top.get("pushed_at") or "n/a")[:10], labels["fit"].lower(), _fit(top, labels), _gist(top.get("description")))
         )
     apps = []
     for query in sources["appstore"]["queries"]:
         if query.get("status") == "ok":
-            apps.extend((query.get("country"), item) for item in query.get("items") or [])
-    if apps:
-        country, top = max(apps, key=lambda pair: pair[1].get("ratings") or -1)
+            for item in query.get("items") or []:
+                item = dict(item)
+                item["_country"] = query.get("country")
+                apps.append(item)
+    top = _best(apps, lambda item: item.get("ratings") or -1)
+    if top:
         rating = "%.2f" % top["rating"] if top.get("rating") is not None else "n/a"
         bullets.append(
-            "- %s (%s): [%s](%s) - %s %s, %s %s, %s"
-            % (labels["top_app"], (country or "").upper(), _md(top["name"]), top["url"], _fmt_int(top["ratings"]), labels["ratings"].lower(), labels["rating"].lower(), rating, top.get("price_text") or top.get("price"))
+            "- %s (%s): [%s](%s) - %s %s, %s %s, %s, %s %s%s"
+            % (labels["top_app"], (top.get("_country") or "").upper(), _md(top["name"]), top["url"], _fmt_int(top["ratings"]), labels["ratings"].lower(), labels["rating"].lower(), rating, top.get("price_text") or top.get("price"), labels["fit"].lower(), _fit(top, labels), _gist(top.get("description")))
         )
     hn = _find_query(sources["hackernews"]["queries"], primary) or {}
     stories = (hn.get("items") or []) if hn.get("status") == "ok" else []
-    if stories:
-        top = max(stories, key=lambda item: item["points"] + item["comments"])
+    top = _best(stories, lambda item: item["points"] + item["comments"])
+    if top:
         bullets.append(
-            "- %s: [%s](%s) - %s %s, %s %s, %s"
-            % (labels["top_story"], _md(clip(top["title"], 80)), top["hn_url"], _fmt_int(top["points"]), labels["points"].lower(), _fmt_int(top["comments"]), labels["comments"].lower(), (top.get("created_at") or "")[:10])
+            "- %s: [%s](%s) - %s %s, %s %s, %s, %s %s"
+            % (labels["top_story"], _md(clip(top["title"], 80)), top["hn_url"], _fmt_int(top["points"]), labels["points"].lower(), _fmt_int(top["comments"]), labels["comments"].lower(), (top.get("created_at") or "")[:10], labels["fit"].lower(), _fit(top, labels))
         )
     return bullets
+
+
+def _gist(description):
+    """First 80 characters of a description, so a reader can judge the row at a glance."""
+    text = clip(description or "", 80)
+    return ' - "%s"' % _md(text) if text else ""
 
 
 def render_markdown(report):
@@ -2173,6 +2362,15 @@ def render_markdown(report):
     lines.append("## " + labels["sec2"])
     lines.append("")
     sources = report["sources"]
+    lines.append("_" + labels["fit_note"] + "_")
+    lines.append("")
+    for key, name in (("github", "GitHub"), ("hn", "Hacker News"), ("ios", "App Store")):
+        excluded = facts.get("%s_excluded_unrelated" % key)
+        if excluded:
+            total = facts.get("%s_returned" % key)
+            lines.append("- %s: %s" % (name, labels["excluded"].format(n=excluded, total=_fmt_int(total))))
+    if any(facts.get("%s_excluded_unrelated" % key) for key in ("github", "hn", "ios")):
+        lines.append("")
     lines.extend(_render_github(sources["github"], labels, report["baseline"]["keyword"]))
     lines.extend(_render_hn(sources["hackernews"], labels, report["baseline"]["keyword"]))
     lines.extend(_render_itunes(sources["appstore"], labels))
