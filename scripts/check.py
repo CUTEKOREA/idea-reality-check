@@ -590,6 +590,9 @@ def github_query(keyword: str, timeout: float = DEFAULT_TIMEOUT, per_page: int =
     url = GITHUB_ENDPOINT + "?" + params
     query = _query("github", keyword, url)
     query["search_expression"] = search
+    query["search_url"] = "https://github.com/search?" + urllib.parse.urlencode(
+        {"q": search, "type": "repositories", "s": "stars", "o": "desc"}
+    )
     headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
     if token:
         headers["Authorization"] = "Bearer %s" % token
@@ -639,6 +642,9 @@ def hn_query(keyword: str, timeout: float = DEFAULT_TIMEOUT, per_page: int = 20)
     url = HN_ENDPOINT + "?" + params
     query = _query("hackernews", keyword, url)
     query["search_expression"] = search
+    query["search_url"] = "https://hn.algolia.com/?" + urllib.parse.urlencode(
+        {"query": search, "type": "story", "sort": "byPopularity", "dateRange": "all"}
+    )
     try:
         payload = http_get_json(url, timeout=timeout)
         hits = _require_list(payload, "hits", "Hacker News")
@@ -681,6 +687,8 @@ def itunes_query(keyword: str, timeout: float = DEFAULT_TIMEOUT, country: str = 
     url = ITUNES_ENDPOINT + "?" + params
     query = _query("itunes", keyword, url)
     query["country"] = country
+    # The App Store has no public web search page; the API answer itself is the link.
+    query["search_url"] = url
     try:
         payload = http_get_json(url, timeout=timeout)
         results = _require_list(payload, "results", "iTunes")
@@ -720,6 +728,7 @@ def npm_search(keyword: str, timeout: float = DEFAULT_TIMEOUT, size: int = DEFAU
     params = urllib.parse.urlencode({"text": keyword, "size": size})
     url = NPM_SEARCH_ENDPOINT + "?" + params
     query = _query("npm", keyword, url)
+    query["search_url"] = "https://www.npmjs.com/search?" + urllib.parse.urlencode({"q": keyword})
     try:
         payload = http_get_json(url, timeout=timeout)
         objects = _require_list(payload, "objects", "npm")
@@ -2101,6 +2110,16 @@ STRINGS = {
         "scope": 'Judged scope: "{judged}". Words of the idea not in the scored search: {words}.',
         "scope_hold": "No retrieved row mentions {words}, so this verdict covers \"{judged}\" in general; the niche call is on hold until you search for it (e.g. --keywords).",
         "scope_rows": "{n} retrieved rows mention {words} (see the Fit column).",
+        "open_search": "open this search",
+        "next_step": "Next step",
+        "next": {
+            "BLUE OCEAN": "Before building anything, find five people with this problem and ask how they handle it today. No competitors is not yet proof of demand.",
+            "FILLING UP": "Open the top three rows above, write down what each one misses, and pick one gap to test.",
+            "CROWDED": "Pick the one segment the leaders above serve worst and test only that wedge.",
+            "RED OCEAN": "Do not build the general version. Name the niche, price, or workflow the leaders ignore and re-run with that phrase in --keywords.",
+            "UNKNOWN": "Nothing here is a verdict yet: re-run in a minute, with GITHUB_TOKEN or --cache-dir.",
+        },
+        "agent_hint": "Give this report to an agent that has SKILL.md installed (Claude Code, Codex, Cursor) and it fills sections 4 and 5 from this evidence.",
         "fit": "Fit",
         "fit_labels": {"direct": "direct", "adjacent": "adjacent", "unrelated": "unrelated", "unverified": "unverified"},
         "fit_note": "Fit is a word-overlap rule against the idea: direct = names every word of the query, adjacent = shares another word of the idea, unverified = description in a script the rules cannot read (still scored), unrelated = listed here but left out of every score and of Key evidence.",
@@ -2226,6 +2245,16 @@ STRINGS = {
         "scope": '실제로 판정한 범위: "{judged}". 점수에 쓴 검색에 들어가지 않은 아이디어의 단어: {words}.',
         "scope_hold": "가져온 결과 중 {words}을(를) 언급한 행이 없습니다. 이 판정은 \"{judged}\" 전반에 대한 것이며, 니치 판정은 그 단어로 따로 검색하기 전까지 보류합니다(예: --keywords).",
         "scope_rows": "가져온 결과 중 {n}건이 {words}을(를) 언급합니다(관련성 열 참고).",
+        "open_search": "이 검색 열기",
+        "next_step": "다음 한 걸음",
+        "next": {
+            "BLUE OCEAN": "만들기 전에 이 문제를 겪는 사람 다섯 명을 찾아 지금 어떻게 해결하는지 물어보세요. 경쟁자가 없다는 것만으로는 수요가 증명되지 않습니다.",
+            "FILLING UP": "위 상위 세 행을 열어 각자 놓친 점을 적고, 그중 빈틈 하나를 골라 시험하세요.",
+            "CROWDED": "위 선두 제품들이 가장 못 챙기는 사용자층 하나를 골라 그 쐐기만 시험하세요.",
+            "RED OCEAN": "범용 버전은 만들지 마세요. 선두가 외면한 니치·가격·워크플로를 한 구절로 정하고 그 구절을 --keywords에 넣어 다시 돌리세요.",
+            "UNKNOWN": "아직 판정이 아닙니다. 1분 뒤 GITHUB_TOKEN이나 --cache-dir를 붙여 다시 실행하세요.",
+        },
+        "agent_hint": "SKILL.md를 설치한 에이전트(Claude Code·Codex·Cursor)에 이 보고서를 붙이면 이 근거로 4·5절을 채웁니다.",
         "fit": "관련성",
         "fit_labels": {"direct": "직접", "adjacent": "인접", "unrelated": "무관", "unverified": "미확인"},
         "fit_note": "관련성은 아이디어와의 단어 겹침 규칙입니다. 직접 = 검색어의 모든 단어를 담음, 인접 = 아이디어의 다른 단어를 공유, 미확인 = 규칙이 읽을 수 없는 문자로 된 설명(점수에는 포함), 무관 = 목록에는 보이지만 모든 점수와 핵심 근거에서 제외.",
@@ -2286,6 +2315,13 @@ def _fit(item, labels):
     return labels["fit_labels"].get(label, label) if label else "-"
 
 
+def _source_line(query, labels):
+    line = "_source: `%s`" % query.get("endpoint")
+    if query.get("search_url"):
+        line += " · [%s](%s)" % (labels["open_search"], query["search_url"])
+    return line + "_"
+
+
 def _render_github(block, labels, primary=None):
     lines = []
     for query in block["queries"]:
@@ -2318,7 +2354,7 @@ def _render_github(block, labels, primary=None):
                 _table([labels["repo"], labels["stars"], labels["pushed"], labels["fit"], labels["what"]], rows)
             )
         lines.append("")
-        lines.append("_source: `%s`_" % query.get("endpoint"))
+        lines.append(_source_line(query, labels))
         lines.append("")
     return lines
 
@@ -2354,7 +2390,7 @@ def _render_hn(block, labels, primary=None):
                 _table([labels["story"], labels["points"], labels["comments"], labels["date"], labels["fit"]], rows)
             )
         lines.append("")
-        lines.append("_source: `%s`_" % query.get("endpoint"))
+        lines.append(_source_line(query, labels))
         lines.append("")
     return lines
 
@@ -2392,7 +2428,7 @@ def _render_itunes(block, labels):
                 _table([labels["app"], labels["rating"], labels["ratings"], labels["price"], labels["fit"]], rows)
             )
         lines.append("")
-        lines.append("_source: `%s`_" % query.get("endpoint"))
+        lines.append(_source_line(query, labels))
         lines.append("")
     return lines
 
@@ -2730,6 +2766,12 @@ def render_markdown(report):
         lines.append("---")
         lines.append("")
         lines.extend(_render_korean_summary(report))
+
+    lines.append("---")
+    lines.append("")
+    lines.append("**%s:** %s" % (labels["next_step"], labels["next"].get(tier, labels["next"]["UNKNOWN"])))
+    lines.append("")
+    lines.append("_%s_" % labels["agent_hint"])
 
     return "\n".join(lines).rstrip() + "\n"
 

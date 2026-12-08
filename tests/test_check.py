@@ -813,6 +813,31 @@ class RateLimitAndCacheTests(unittest.TestCase):
         self.assertIsNone(check.CACHE["dir"])
 
 
+class ReportLinkTests(unittest.TestCase):
+    def test_providers_record_a_human_search_url(self):
+        with mock.patch.object(check, "http_get_json", lambda url, **kw: {"total_count": 0, "items": [], "hits": [], "nbHits": 0, "results": [], "resultCount": 0, "objects": [], "total": 0}):
+            gh = check.github_query("receipt tracker")
+            hn = check.hn_query("receipt tracker")
+            npm = check.npm_search("receipt tracker")
+        self.assertTrue(gh["search_url"].startswith("https://github.com/search?"))
+        self.assertIn("type=repositories", gh["search_url"])
+        self.assertTrue(hn["search_url"].startswith("https://hn.algolia.com/?"))
+        self.assertTrue(npm["search_url"].startswith("https://www.npmjs.com/search?"))
+
+    def test_pretty_ends_with_next_step_and_agent_hint(self):
+        for lang, step, hint in (("en", "**Next step:**", "fills sections 4 and 5"), ("ko", "**다음 한 걸음:**", "4·5절")):
+            with FakeProviders():
+                report = check.build_report("AI receipt tracker", ["receipt tracker"], lang=lang, timeout=5)
+            tail = check.render_markdown(report).rstrip().splitlines()[-3:]
+            self.assertTrue(tail[0].startswith(step), tail)
+            self.assertIn(hint, tail[-1])
+
+    def test_every_tier_has_a_next_step(self):
+        for lang in ("en", "ko"):
+            for tier in ("BLUE OCEAN", "FILLING UP", "CROWDED", "RED OCEAN", "UNKNOWN"):
+                self.assertTrue(check.STRINGS[lang]["next"][tier])
+
+
 class ScopeTests(unittest.TestCase):
     def test_modifier_left_out_of_the_search_puts_the_niche_on_hold(self):
         def github(keyword, *args, **kwargs):
