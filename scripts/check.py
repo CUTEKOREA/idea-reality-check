@@ -1012,8 +1012,9 @@ def duplicate_likelihood(saturation, facts):
     return "low"
 
 
-def confidence_for(ok_sources, evidence_items):
-    if ok_sources >= 3 and evidence_items >= 12:
+def confidence_for(ok_sources, evidence_items, coverage=1.0):
+    """coverage: the share of score weight that was actually measured (0..1)."""
+    if ok_sources >= 3 and evidence_items >= 12 and coverage >= 0.75:
         return "high"
     if ok_sources >= 2 and evidence_items >= 5:
         return "medium"
@@ -1109,15 +1110,23 @@ def score_facts(facts):
         _component(
             "Monetization evidence",
             REALITY_WEIGHTS["Monetization evidence"],
-            None if facts.get("ios_paid_apps") is None else (1.0 if facts["ios_paid_apps"] > 0 else 0.0),
+            # 0 paid apps is not "no monetization": free + in-app subscription apps
+            # also report price 0, so only a positive count is evidence.
+            1.0 if (facts.get("ios_paid_apps") or 0) > 0 else None,
             facts.get("ios_paid_apps"),
             "paid",
             "ios_paid",
         ),
     ]
 
+    if facts.get("ios_paid_apps") == 0:
+        reality_components[-1]["status"] = "unmeasurable"
     saturation, sat_used = _weighted_score(sat_components)
     reality, reality_used = _weighted_score(reality_components)
+    coverage = {
+        "saturation": _coverage(sat_components),
+        "reality": _coverage(reality_components),
+    }
 
     if saturation is not None:
         saturation = round(saturation, 1)
@@ -1130,11 +1139,21 @@ def score_facts(facts):
         "reality_signal": reality,
         "duplicate_likelihood": duplicate_likelihood(saturation, facts),
         "confidence": confidence_for(
-            len(facts.get("_ok_sources") or []), facts.get("_evidence_items") or 0
+            len(facts.get("_ok_sources") or []),
+            facts.get("_evidence_items") or 0,
+            min(coverage["saturation"], coverage["reality"]),
         ),
+        "coverage": coverage,
         "components": {"saturation": sat_components, "reality": reality_components},
         "components_used": {"saturation": sat_used, "reality": reality_used},
     }
+
+
+def _coverage(components):
+    """Share of the score's weight that had a measured value."""
+    total = sum(component["weight"] for component in components)
+    measured = sum(component["weight"] for component in components if component["value"] is not None)
+    return round(measured / total, 3) if total else 0.0
 
 
 def _component(name, weight, value, raw, unit, basis_key):
@@ -1611,7 +1630,7 @@ METHOD_LIMITS_EN = [
     "A 0 does not mean \"no market\". It means this index returned nothing for this query; physical products, services, and B2B workflows are often invisible here.",
     "resultCount and total_count are search-index numbers, not revenue, users, or market size. No free source in this run reports revenue, MAU, or pricing pages.",
     "Scores are a deterministic function of the counts shown in this report. Change --limit or --keywords and the numbers change; nothing is a prediction of success.",
-    "A free app with in-app subscriptions shows price 0 in the iTunes API: 'paid apps' detects upfront pricing only, never subscription revenue.",
+    "A free app with in-app subscriptions shows price 0 in the iTunes API, so 'paid apps' detects upfront pricing only. When no returned app has a price above 0, monetization is reported as not measurable (null), its weight moves to the other reality signals, and the coverage figure next to each score table drops.",
     "Sources without a free public API (Product Hunt, BetaList, Disquiet, Flippa, Acquire.com, fello) are listed as manual checks and were NOT counted in the score.",
     "Each returned row gets a fit label (direct / adjacent / unrelated / unverified) from a fixed word-overlap rule, not from reading it. Unrelated rows stay in --json and in the tables but count toward no score; index totals (total_count, nbHits) cannot be filtered this way.",
 ]
@@ -1621,7 +1640,7 @@ METHOD_LIMITS_KO = [
     "0은 '시장 없음'이 아니라 '이 색인에서 이 검색어로 아무것도 안 나옴'입니다. 실물 제품·서비스·B2B 워크플로는 여기에 잘 안 잡힙니다.",
     "resultCount·total_count는 검색 색인의 수치이며 매출·사용자 수·시장 규모가 아닙니다. 이번 실행에서 매출·MAU·가격 페이지를 알려주는 무료 출처는 없습니다.",
     "점수는 이 보고서에 표시된 수치로만 계산되는 결정론적 함수입니다. --limit·--keywords를 바꾸면 점수도 바뀌며, 성공 예측이 아닙니다.",
-    "인앱 구독이 있는 무료 앱은 iTunes API에서 가격 0으로 나옵니다. '유료 앱' 수는 선불 가격만 감지하며 구독 매출은 알 수 없습니다.",
+    "인앱 구독이 있는 무료 앱은 iTunes API에서 가격 0으로 나오므로 '유료 앱' 수는 선불 가격만 감지합니다. 가격이 0보다 큰 앱이 하나도 없으면 수익화는 '측정 불가(null)'로 두고, 그 가중치는 다른 실수요 신호로 옮기며, 점수표 옆 측정 가중치 비율이 내려갑니다.",
     "무료 공개 API가 없는 곳(Product Hunt, BetaList, Disquiet, Flippa, Acquire.com, fello)은 수동 확인 목록으로만 제공하며 점수에 넣지 않았습니다.",
     "반환된 각 행에는 고정된 단어 겹침 규칙으로 관련성(직접·인접·무관·미확인)을 붙입니다. 내용을 읽고 판단한 것이 아닙니다. 무관 행은 --json과 표에는 남지만 어떤 점수에도 들어가지 않으며, 색인 총계(total_count, nbHits)는 이 방식으로 거를 수 없습니다.",
 ]
@@ -1880,6 +1899,9 @@ STRINGS = {
         "sat_table": "Saturation {score} - how crowded the space is",
         "reality_table": "Reality signal {score} - how much demand is proven",
         "web_search": "Web search (paste into your search tool)",
+        "unmeasurable": "{value} - not measurable (free + subscription apps also show price 0); weight moved to the other signals",
+        "coverage": "measured weight {p}%",
+        "ma_paid_note": "Price 0 does not mean nobody pays: in-app subscriptions are invisible to this API, so 0 paid apps is reported as not measurable, not as no monetization.",
         "fit": "Fit",
         "fit_labels": {"direct": "direct", "adjacent": "adjacent", "unrelated": "unrelated", "unverified": "unverified"},
         "fit_note": "Fit is a word-overlap rule against the idea: direct = names every word of the query, adjacent = shares another word of the idea, unverified = description in a script the rules cannot read (still scored), unrelated = listed here but left out of every score and of Key evidence.",
@@ -1992,6 +2014,9 @@ STRINGS = {
         "sat_table": "포화도 {score} - 공간이 얼마나 붐비는가",
         "reality_table": "실수요 신호 {score} - 수요가 얼마나 증명됐는가",
         "web_search": "웹 검색어(검색 도구에 그대로 붙여 넣기)",
+        "unmeasurable": "{value} - 측정 불가(무료+구독 앱도 가격 0으로 표시) · 가중치는 다른 신호로 재분배",
+        "coverage": "측정된 가중치 {p}%",
+        "ma_paid_note": "가격 0이 '아무도 돈을 안 낸다'는 뜻은 아닙니다. 인앱 구독은 이 API에 보이지 않으므로 유료 앱 0개는 '수익화 없음'이 아니라 '측정 불가'로 표시합니다.",
         "fit": "관련성",
         "fit_labels": {"direct": "직접", "adjacent": "인접", "unrelated": "무관", "unverified": "미확인"},
         "fit_note": "관련성은 아이디어와의 단어 겹침 규칙입니다. 직접 = 검색어의 모든 단어를 담음, 인접 = 아이디어의 다른 단어를 공유, 미확인 = 규칙이 읽을 수 없는 문자로 된 설명(점수에는 포함), 무관 = 목록에는 보이지만 모든 점수와 핵심 근거에서 제외.",
@@ -2030,10 +2055,13 @@ def _render_component_table(components, labels):
         name = labels["comp_names"].get(component["name"], component["name"])
         basis = labels["basis_text"].get(component["basis_key"], component["basis_key"])
         value = component["value"]
+        shown = _format_component(component, labels)
+        if component.get("status") == "unmeasurable":
+            shown = labels["unmeasurable"].format(value=shown)
         rows.append(
             [
                 name,
-                _format_component(component, labels),
+                shown,
                 "{:.2f}".format(value) if value is not None else "n/a",
                 "{:.2f}".format(component["weight"]),
                 basis,
@@ -2342,11 +2370,18 @@ def render_markdown(report):
         lines.append("")
         lines.extend(key_lines)
         lines.append("")
-    lines.append("**%s**" % labels["sat_table"].format(score=saturation_text))
+    coverage = verdict.get("coverage") or {}
+    lines.append(
+        "**%s** (%s)"
+        % (labels["sat_table"].format(score=saturation_text), labels["coverage"].format(p=int(round(100 * coverage.get("saturation", 0)))))
+    )
     lines.append("")
     lines.extend(_render_component_table(report["components"]["saturation"], labels))
     lines.append("")
-    lines.append("**%s**" % labels["reality_table"].format(score=reality_text))
+    lines.append(
+        "**%s** (%s)"
+        % (labels["reality_table"].format(score=reality_text), labels["coverage"].format(p=int(round(100 * coverage.get("reality", 0)))))
+    )
     lines.append("")
     lines.extend(_render_component_table(report["components"]["reality"], labels))
     lines.append("")
@@ -2408,6 +2443,8 @@ def render_markdown(report):
                 ratings=_fmt_int(facts.get("ios_max_ratings")),
             )
         )
+        if paid == 0:
+            lines.append("  " + labels["ma_paid_note"])
     lines.append(
         "- "
         + labels["ma_github"].format(
@@ -2501,7 +2538,8 @@ def _render_korean_summary(report):
         % (
             _fmt_int(facts.get("ios_app_count")),
             _fmt_int(facts.get("ios_max_ratings")),
-            _fmt_int(facts.get("ios_paid_apps")),
+            _fmt_int(facts.get("ios_paid_apps"))
+            + (" (구독 앱이 가려져 수익화는 측정 불가)" if facts.get("ios_paid_apps") == 0 else ""),
         ),
         "- 확인 못 한 곳: Product Hunt·Disquiet·BetaList·TAAFT·Flippa·Acquire.com·fello (무료 API 없음 → 수동 확인 목록)",
         "",

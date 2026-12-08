@@ -326,6 +326,28 @@ class ScoringTests(unittest.TestCase):
         )
         self.assertEqual(verdict["duplicate_likelihood"], "high")
 
+    def test_zero_paid_apps_is_unmeasurable_not_zero(self):
+        facts = bare_facts(github_top_stars=100, github_recent_ratio=0.5, ios_max_ratings=500, ios_paid_apps=0, _ok_sources=["github", "appstore"], _evidence_items=10)
+        verdict = check.score_facts(facts)
+        money = verdict["components"]["reality"][-1]
+        self.assertIsNone(money["value"])
+        self.assertEqual(money["status"], "unmeasurable")
+        self.assertNotIn("Monetization evidence", verdict["components_used"]["reality"])
+        self.assertLess(verdict["coverage"]["reality"], 1.0)
+        facts["ios_paid_apps"] = 2
+        paid = check.score_facts(facts)["components"]["reality"][-1]
+        self.assertEqual(paid["value"], 1.0)
+
+    def test_low_coverage_caps_confidence(self):
+        self.assertEqual(check.confidence_for(3, 20, coverage=0.6), "medium")
+        self.assertEqual(check.confidence_for(3, 20, coverage=0.8), "high")
+
+    def test_unmeasurable_monetization_is_explained_in_both_languages(self):
+        for lang, phrase in (("en", "not measurable"), ("ko", "측정 불가")):
+            with FakeProviders():
+                report = check.build_report("AI receipt tracker", ["receipt tracker"], lang=lang, timeout=5)
+            self.assertIn(phrase, check.render_markdown(report))
+
     def test_tier_thresholds(self):
         self.assertEqual(check.tier_for(None), "UNKNOWN")
         self.assertEqual(check.tier_for(0), "BLUE OCEAN")
