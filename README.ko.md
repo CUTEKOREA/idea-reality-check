@@ -74,6 +74,39 @@ python3 .agents/skills/idea-reality-check/scripts/check.py --version   # 확인:
 
 경로는 2026-12-09에 공식 문서로 확인했습니다: [Codex Agent Skills](https://developers.openai.com/codex/skills), [Cursor Agent Skills](https://cursor.com/docs/skills). 새 스킬이 안 보이면 에이전트를 다시 시작하세요.
 
+### MCP 서버로 쓰기
+
+`scripts/mcp_server.py`는 같은 점검을 MCP(stdio, 표준 라이브러리만)로 제공합니다. 도구는 `check_idea` 하나(`idea`, `keywords`, `lang`, `timeout`, `limit`, `max_keywords`, `dev`, `deadline`)이고, `--json`과 같은 보고서를 `structuredContent`로, 짧은 요약을 텍스트로 돌려줍니다. `/path/to/idea-reality-check`는 복제한 위치로 바꾸세요.
+
+Claude Code ([문서](https://code.claude.com/docs/en/mcp)):
+
+```bash
+claude mcp add --transport stdio idea-reality-check -- python3 /path/to/idea-reality-check/scripts/mcp_server.py
+```
+
+Cursor: 프로젝트의 `.cursor/mcp.json` 또는 `~/.cursor/mcp.json` ([문서](https://cursor.com/docs/mcp)):
+
+```json
+{
+  "mcpServers": {
+    "idea-reality-check": {
+      "command": "python3",
+      "args": ["/path/to/idea-reality-check/scripts/mcp_server.py"]
+    }
+  }
+}
+```
+
+Codex: `~/.codex/config.toml` 또는 신뢰한 프로젝트의 `.codex/config.toml` ([문서](https://developers.openai.com/codex/mcp)):
+
+```toml
+[mcp_servers.idea-reality-check]
+command = "python3"
+args = ["/path/to/idea-reality-check/scripts/mcp_server.py"]
+```
+
+설정 형식은 2026-12-09에 각 공식 문서로 확인했습니다. 진행 표시는 stderr로만 나가고 stdout에는 프로토콜 메시지만 씁니다.
+
 ## 결과 읽는 법
 
 | 항목 | 뜻 |

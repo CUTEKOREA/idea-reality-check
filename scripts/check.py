@@ -2952,39 +2952,56 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
-def main(argv=None):
-    args = parse_args(argv)
+def prepare_inputs(idea, keywords=None, max_keywords=DEFAULT_MAX_KEYWORDS, timeout=DEFAULT_TIMEOUT, limit=DEFAULT_LIMIT, deadline=None, note=None):
+    """Validate options and derive (idea, keywords) exactly as the CLI does.
 
-    idea = " ".join((args.idea or "").split())
-    if args.keywords:
-        keywords = split_keywords(args.keywords)
+    keywords: a "a,b" string or a list, or None to extract from the idea.
+    note: optional callable(str) for non-fatal notes. Raises InputError.
+    Shared by main() and the MCP server so both read input the same way.
+    """
+    idea = " ".join((idea or "").split())
+    if keywords:
+        keywords = split_keywords(keywords if isinstance(keywords, str) else ",".join(keywords))
         if len(keywords) > MAX_KEYWORDS_CAP:
             # Each keyword costs one GitHub search; 10/min is the unauthenticated limit.
-            _emit(
-                "note: using the first %d of %d keywords (GitHub allows 10 searches/minute)\n"
-                % (MAX_KEYWORDS_CAP, len(keywords)),
-                sys.stderr,
-            )
+            if note:
+                note(
+                    "note: using the first %d of %d keywords (GitHub allows 10 searches/minute)"
+                    % (MAX_KEYWORDS_CAP, len(keywords))
+                )
             keywords = keywords[:MAX_KEYWORDS_CAP]
         if not idea:
             idea = ", ".join(keywords)
     else:
         if not idea:
-            _emit("error: give an idea in quotes, or --keywords \"a,b\"\n", sys.stderr)
-            return 2
-        keywords = extract_keywords(idea, max(1, min(MAX_KEYWORDS_CAP, args.max_keywords)))
+            raise InputError('give an idea in quotes, or --keywords "a,b"')
+        keywords = extract_keywords(idea, max(1, min(MAX_KEYWORDS_CAP, max_keywords)))
 
     if not keywords:
-        _emit("error: no searchable keyword could be extracted; pass --keywords\n", sys.stderr)
-        return 2
-    if args.timeout <= 0:
-        _emit("error: --timeout must be greater than 0\n", sys.stderr)
-        return 2
-    if args.limit < 1 or args.limit > 20:
-        _emit("error: --limit must be between 1 and 20\n", sys.stderr)
-        return 2
-    if args.deadline is not None and args.deadline <= 0:
-        _emit("error: --deadline must be greater than 0\n", sys.stderr)
+        raise InputError("no searchable keyword could be extracted; pass --keywords")
+    if timeout <= 0:
+        raise InputError("--timeout must be greater than 0")
+    if limit < 1 or limit > 20:
+        raise InputError("--limit must be between 1 and 20")
+    if deadline is not None and deadline <= 0:
+        raise InputError("--deadline must be greater than 0")
+    return idea, keywords
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    try:
+        idea, keywords = prepare_inputs(
+            args.idea,
+            args.keywords,
+            args.max_keywords,
+            args.timeout,
+            args.limit,
+            args.deadline,
+            note=lambda message: _emit(message + "\n", sys.stderr),
+        )
+    except InputError as exc:
+        _emit("error: %s\n" % exc, sys.stderr)
         return 2
 
     CACHE["dir"] = os.path.expanduser(args.cache_dir) if args.cache_dir else None

@@ -1335,6 +1335,65 @@ class EvalCasesTests(unittest.TestCase):
         self.assertEqual(code, 0, output.getvalue())
 
 
+class McpServerTests(unittest.TestCase):
+    """A real subprocess speaking newline-delimited JSON-RPC over stdio; urlopen is faked inside it."""
+
+    def _session(self, messages):
+        import subprocess
+
+        env = dict(os.environ)
+        env["PYTHONPATH"] = os.pathsep.join([os.path.join(ROOT, "tests"), os.path.join(ROOT, "scripts")])
+        env.pop("GITHUB_TOKEN", None)
+        code = "import mcp_fake_network, mcp_server, sys; sys.exit(mcp_server.serve())"
+        stdin = "".join(json.dumps(m) + "\n" if not isinstance(m, str) else m + "\n" for m in messages)
+        done = subprocess.run(
+            [sys.executable, "-c", code], input=stdin.encode("utf-8"), capture_output=True, env=env, timeout=60
+        )
+        self.assertEqual(done.returncode, 0, done.stderr.decode("utf-8", "replace"))
+        lines = done.stdout.decode("utf-8").splitlines()
+        return [json.loads(line) for line in lines], done.stderr.decode("utf-8")
+
+    def test_initialize_list_call_round_trip(self):
+        replies, stderr = self._session([
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "check_idea", "arguments": {"idea": "menu planner for couples", "keywords": ["menu planner"]}}},
+        ])
+        self.assertEqual([reply["id"] for reply in replies], [1, 2, 3])  # no reply to the notification
+        init = replies[0]["result"]
+        self.assertEqual(init["protocolVersion"], "2025-06-18")
+        self.assertEqual(init["serverInfo"]["version"], check.__version__)
+        self.assertIn("tools", init["capabilities"])
+        tools = replies[1]["result"]["tools"]
+        self.assertEqual([tool["name"] for tool in tools], ["check_idea"])
+        result = replies[2]["result"]
+        self.assertFalse(result["isError"])
+        report = result["structuredContent"]
+        self.assertEqual(report["tool"], "idea-reality-check")
+        self.assertEqual(report["baseline"]["keyword"], "menu planner")
+        self.assertEqual(report["facts"]["github_top_stars"], 340)
+        self.assertIn("Verdict", result["content"][0]["text"])
+        self.assertIn('GitHub "menu planner": ok', stderr)
+
+    def test_protocol_errors_and_version_fallback(self):
+        replies, _ = self._session([
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "1999-01-01"}},
+            "{not json",
+            {"jsonrpc": "2.0", "id": 2, "method": "resources/list"},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "nope", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "check_idea", "arguments": {"limit": 99, "idea": "menu planner"}}},
+            {"jsonrpc": "2.0", "id": 5, "method": "ping"},
+        ])
+        self.assertEqual(replies[0]["result"]["protocolVersion"], "2025-11-25")
+        self.assertEqual(replies[1]["error"]["code"], -32700)
+        self.assertEqual(replies[2]["error"]["code"], -32601)
+        self.assertEqual(replies[3]["error"]["code"], -32602)
+        self.assertTrue(replies[4]["result"]["isError"])
+        self.assertIn("--limit", replies[4]["result"]["content"][0]["text"])
+        self.assertEqual(replies[5]["result"], {})
+
+
 # ---------------------------------------------------------------------------
 # Packaging guarantees
 # ---------------------------------------------------------------------------
@@ -1344,26 +1403,28 @@ class CompatibilityTests(unittest.TestCase):
     def test_script_is_valid_python39_syntax(self):
         import ast
 
-        path = os.path.join(ROOT, "scripts", "check.py")
-        with open(path, encoding="utf-8") as handle:
-            source = handle.read()
-        ast.parse(source, filename=path, feature_version=(3, 9))
+        for name in ("check.py", "mcp_server.py"):
+            path = os.path.join(ROOT, "scripts", name)
+            with open(path, encoding="utf-8") as handle:
+                source = handle.read()
+            ast.parse(source, filename=path, feature_version=(3, 9))
 
-    def test_no_third_party_imports(self):
+    def test_no_third_party_imports(self):  # check.py and mcp_server.py
         import ast
 
-        path = os.path.join(ROOT, "scripts", "check.py")
-        with open(path, encoding="utf-8") as handle:
-            tree = ast.parse(handle.read())
         modules = set()
-        for node in ast.walk(tree):
+        nodes = []
+        for name in ("check.py", "mcp_server.py"):
+            with open(os.path.join(ROOT, "scripts", name), encoding="utf-8") as handle:
+                nodes.extend(ast.walk(ast.parse(handle.read())))
+        for node in nodes:
             if isinstance(node, ast.Import):
                 modules.update(alias.name.split(".")[0] for alias in node.names)
             elif isinstance(node, ast.ImportFrom) and node.module:
                 modules.add(node.module.split(".")[0])
         allowed = {
             "__future__", "argparse", "http", "json", "math", "os", "re", "socket", "sys",
-            "time", "unicodedata", "urllib", "datetime", "hashlib",
+            "time", "unicodedata", "urllib", "datetime", "hashlib", "check",
         }
         self.assertEqual(modules - allowed, set())
 

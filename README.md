@@ -105,6 +105,39 @@ Before proposing or greenlighting a product idea, run:
 and base the answer on that JSON. Never invent competitors, star counts, or prices.
 ```
 
+### As an MCP server
+
+`scripts/mcp_server.py` serves the same check over MCP (stdio, standard library only). It exposes one tool, `check_idea` (`idea`, `keywords`, `lang`, `timeout`, `limit`, `max_keywords`, `dev`, `deadline`), which returns the `--json` report in `structuredContent` plus the short text summary. Replace `/path/to/idea-reality-check` with where you cloned it.
+
+**Claude Code** ([docs](https://code.claude.com/docs/en/mcp)):
+
+```bash
+claude mcp add --transport stdio idea-reality-check -- python3 /path/to/idea-reality-check/scripts/mcp_server.py
+```
+
+**Cursor**: `.cursor/mcp.json` in a project or `~/.cursor/mcp.json` ([docs](https://cursor.com/docs/mcp)):
+
+```json
+{
+  "mcpServers": {
+    "idea-reality-check": {
+      "command": "python3",
+      "args": ["/path/to/idea-reality-check/scripts/mcp_server.py"]
+    }
+  }
+}
+```
+
+**Codex**: `~/.codex/config.toml` or a trusted project's `.codex/config.toml` ([docs](https://developers.openai.com/codex/mcp)):
+
+```toml
+[mcp_servers.idea-reality-check]
+command = "python3"
+args = ["/path/to/idea-reality-check/scripts/mcp_server.py"]
+```
+
+Formats checked against each official page on 2026-12-09. The server speaks the `initialize` handshake of MCP revisions 2024-11-05 to 2025-11-25; progress goes to stderr, stdout carries protocol messages only.
+
 ---
 
 ## What it checks
@@ -180,12 +213,12 @@ The tool cannot tell you whether your idea is *good*. It tells you what already 
 ## Tests and evals
 
 ```bash
-python3 -m unittest discover -s tests -v   # 123 offline unit tests, network mocked
+python3 -m unittest discover -s tests -v   # 125 offline unit tests, network mocked
 python3 evals/run_evals.py                 # 22 real ideas + 10 fit rows (offline, deterministic)
 python3 evals/run_evals.py --live          # the same 22 ideas against the live APIs: baseline + tier band
 ```
 
-The unit tests mock every HTTP call (403/429 rate limits including GitHub's secondary and abuse limits, 404, 5xx retries, timeouts, truncated bodies, invalid JSON, 200 responses missing their result list or per-app price and rating fields) and cover the full pipeline from a fake `urlopen`, scores that land exactly on 75.0/74.9, 55.0/54.9 and 30.0/29.9, fit labels, rate-limit backoff, the cache, `--deadline`, Korean particle and verb handling, both report languages, CLI exit codes, and Python 3.9 syntax.
+The unit tests mock every HTTP call (403/429 rate limits including GitHub's secondary and abuse limits, 404, 5xx retries, timeouts, truncated bodies, invalid JSON, 200 responses missing their result list or per-app price and rating fields) and cover the full pipeline from a fake `urlopen`, scores that land exactly on 75.0/74.9, 55.0/54.9 and 30.0/29.9, fit labels, rate-limit backoff, the cache, `--deadline`, an MCP round trip with the server in a subprocess, Korean particle and verb handling, both report languages, CLI exit codes, and Python 3.9 syntax.
 
 [`evals/cases.json`](evals/cases.json) holds 22 real ideas: English and Korean, consumer, developer tool, B2B, red ocean and niche. Each case fixes the first keyword, phrases that must appear, phrases that must not (glued across a gap or a mangled particle), and the tiers a sane reading allows; `relevance_cases` pins the fit label of real returned rows (including the read-receipt false friend). The offline half also runs inside the unit suite. `--live` paces itself under GitHub's limit when `GITHUB_TOKEN` is not set.
 
