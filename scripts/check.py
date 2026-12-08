@@ -1704,11 +1704,49 @@ def build_report(
     limit: int = DEFAULT_LIMIT,
     dev=None,
     github_token=None,
+    progress=None,
+    deadline=None,
 ):
-    """Gather evidence and assemble the full report dictionary."""
+    """Gather evidence and assemble the full report dictionary.
+
+    progress: optional callable(str) told about each request as it finishes
+    (the CLI sends it to stderr, so --json stdout stays clean).
+    deadline: optional total seconds for the whole run; requests that would
+    start after it are not sent and are marked "deadline", and the report is
+    built from whatever answered.
+    """
     candidates = [keyword for keyword in keywords if keyword]
     if not candidates:
         raise InputError("no searchable keyword could be derived from the input")
+
+    started = time.monotonic()
+    say = progress or (lambda message: None)
+    not_sent = []
+
+    def remaining():
+        return None if deadline is None else deadline - (time.monotonic() - started)
+
+    def call(source, func, keyword, *args):
+        left = remaining()
+        if left is not None and left <= 0:
+            query = _query(source, keyword, "")
+            query["status"] = "deadline"
+            query["error"] = "not sent: --deadline of %gs reached" % deadline
+            query["retrieved_at"] = _now_iso()
+            not_sent.append("%s \"%s\"" % (SOURCE_LABELS.get(source, source), keyword))
+            say('%s "%s": skipped (deadline reached)' % (SOURCE_LABELS.get(source, source), keyword))
+            return query
+        budget = timeout if left is None else max(1.0, min(timeout, left))
+        result = _safe_call(func, keyword, budget, *args)
+        label = SOURCE_LABELS.get(source, source)
+        if isinstance(result, dict) and "status" in result:
+            if result.get("status") == "ok":
+                say('%s "%s": ok, %d rows (%.1fs)' % (label, keyword, len(result.get("items") or []), time.monotonic() - started))
+            else:
+                say('%s "%s": %s (%.1fs)' % (label, keyword, result.get("status"), time.monotonic() - started))
+        else:
+            say('%s "%s": checked (%.1fs)' % (label, keyword, time.monotonic() - started))
+        return result
 
     github_token = github_token if github_token is not None else os.environ.get("GITHUB_TOKEN")
     gh_queries = []
@@ -1721,7 +1759,7 @@ def build_report(
             skipped["retrieved_at"] = _now_iso()
             gh_queries.append(skipped)
             continue
-        gh_queries.append(_safe_call(github_query, kw, timeout, limit, github_token))
+        gh_queries.append(call("github", github_query, kw, limit, github_token))
 
     def pick_baseline():
         """First multi-word query that actually returned matches.
@@ -1748,11 +1786,11 @@ def build_report(
         return candidates[0]
 
     primary = pick_baseline()
-    hn_queries = [_safe_call(hn_query, kw, timeout) for kw in candidates]
+    hn_queries = [call("hackernews", hn_query, kw) for kw in candidates]
 
     countries = ["us"] if lang == "en" else (["kr"] if lang == "ko" else ["us", "kr"])
     ios_queries = [
-        _safe_call(itunes_query, primary, timeout, country, max(20, limit)) for country in countries
+        call("appstore", itunes_query, primary, country, max(20, limit)) for country in countries
     ]
 
     annotate_relevance(gh_queries + hn_queries + ios_queries, idea or " ".join(candidates))
@@ -1766,9 +1804,12 @@ def build_report(
     npm_queries = []
     name_checks = []
     if dev_mode:
-        npm_queries = [_safe_call(npm_search, primary, timeout, limit)]
+        npm_queries = [call("npm", npm_search, primary, limit)]
         for keyword in candidates[:2]:
-            name_checks.append(_safe_call(name_availability, keyword, timeout))
+            if (remaining() or 1) > 0:
+                name_checks.append(call("package_names", name_availability, keyword))
+            else:
+                not_sent.append('Package names "%s"' % keyword)
 
     facts = build_facts(primary, gh_queries, hn_queries, ios_queries, npm_queries, name_checks)
     verdict = score_facts(facts)
@@ -1792,6 +1833,17 @@ def build_report(
 
     scope = judged_scope(idea, primary, candidates, gh_queries + hn_queries + ios_queries)
     warnings = _build_warnings(sources, facts, primary, candidates, dev_mode, lang, bool(github_token))
+    if not_sent:
+        warnings.insert(
+            0,
+            _t(
+                lang == "ko",
+                "Partial result: the --deadline of %gs was reached before %d request(s) were sent (%s). Their weight was spread over the sources that answered."
+                % (deadline, len(not_sent), ", ".join(not_sent)),
+                "부분 결과: --deadline %g초가 지나 요청 %d건을 보내지 않았습니다(%s). 그 가중치는 응답한 출처로 나눠 계산했습니다."
+                % (deadline, len(not_sent), ", ".join(not_sent)),
+            ),
+        )
     verdict["sources_ok"] = list(facts.get("_ok_sources") or [])
     verdict["sources_failed"] = [
         name
@@ -1811,6 +1863,9 @@ def build_report(
             "dev_reason": dev_reason,
             "timeout": timeout,
             "limit": limit,
+            "deadline": deadline,
+            "elapsed_seconds": round(time.monotonic() - started, 1),
+            "partial": bool(not_sent),
         },
         "baseline": {
             "keyword": primary,
@@ -2749,6 +2804,12 @@ def parse_args(argv):
         default=DEFAULT_MAX_KEYWORDS,
         help="How many extracted keywords to search (default 3, max 5).",
     )
+    parser.add_argument(
+        "--deadline",
+        type=float,
+        default=None,
+        help="Total seconds for the whole run. Requests that would start later are skipped and the report is built from what answered.",
+    )
     parser.add_argument("--dev", dest="dev", action="store_true", default=None, help="Force npm/PyPI name checks.")
     parser.add_argument(
         "--no-dev", dest="dev", action="store_false", help="Skip npm/PyPI checks even if the idea looks technical."
@@ -2788,6 +2849,9 @@ def main(argv=None):
     if args.limit < 1 or args.limit > 20:
         _emit("error: --limit must be between 1 and 20\n", sys.stderr)
         return 2
+    if args.deadline is not None and args.deadline <= 0:
+        _emit("error: --deadline must be greater than 0\n", sys.stderr)
+        return 2
 
     try:
         report = build_report(
@@ -2797,6 +2861,9 @@ def main(argv=None):
             timeout=args.timeout,
             limit=args.limit,
             dev=args.dev,
+            # Progress goes to stderr so --json on stdout stays parseable.
+            progress=lambda message: _emit("[idea-reality-check] %s\n" % message, sys.stderr),
+            deadline=args.deadline,
         )
     except InputError as exc:
         _emit("error: %s\n" % exc, sys.stderr)

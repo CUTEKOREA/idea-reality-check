@@ -729,6 +729,31 @@ class RelevanceTests(unittest.TestCase):
         self.assertEqual(report["facts"]["hn_max_engagement"], 4)
 
 
+class ProgressDeadlineTests(unittest.TestCase):
+    def test_progress_goes_to_stderr_and_json_stdout_stays_clean(self):
+        out, err = io.StringIO(), io.StringIO()
+        with FakeProviders(), redirect_stdout(out), redirect_stderr(err):
+            code = check.main(["AI receipt tracker", "--json", "--timeout", "5"])
+        self.assertEqual(code, 0)
+        json.loads(out.getvalue())
+        self.assertIn('GitHub "receipt tracker": ok', err.getvalue())
+        self.assertIn("App Store", err.getvalue())
+
+    def test_deadline_returns_a_partial_report(self):
+        clock = iter([0.0] + [0.0] * 4 + [100.0] * 200)
+        with FakeProviders(), mock.patch.object(check.time, "monotonic", lambda: next(clock)):
+            report = check.build_report("AI receipt tracker", ["receipt tracker", "receipt"], lang="en", timeout=5, deadline=10)
+        statuses = [query["status"] for query in report["sources"]["hackernews"]["queries"]]
+        self.assertIn("deadline", statuses)
+        self.assertTrue(report["input"]["partial"])
+        self.assertTrue(report["warnings"][0].startswith("Partial result"))
+        self.assertIn("github", report["verdict"]["sources_ok"])
+
+    def test_bad_deadline_exit_two(self):
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(check.main(["x y", "--deadline", "0"]), 2)
+
+
 class ScopeTests(unittest.TestCase):
     def test_modifier_left_out_of_the_search_puts_the_niche_on_hold(self):
         def github(keyword, *args, **kwargs):
