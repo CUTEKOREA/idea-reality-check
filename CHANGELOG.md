@@ -20,13 +20,15 @@ Scores for the same idea differ from 1.1.0: rows judged unrelated no longer coun
 - MCP server runs checks on a worker thread: `ping` and `notifications/cancelled` are answered during a run (cancel works while queued, between requests, and during the GitHub rate-limit wait), and `params._meta.progressToken` gets `notifications/progress`. Answers are cached for 15 minutes per session. JSON-RPC batches are accepted (MCP 2025-03-26).
 - MCP: a Korean idea or keyword defaults to `lang: ko`.
 
+### Fixed (scoring)
+- Korean baselines: the other Korean phrases are also searched on the KR App Store (`sources.appstore.other_phrases`). When one finds an established app (1,000+ ratings) with 10x the baseline's most-rated related app, a leading warning names it and confidence drops to low; otherwise a Korean baseline is capped at medium, since GitHub and Hacker News barely index Korean. Explicit `--keywords` order is never changed. Live: "경비 정리" 334 ratings vs "영수증 관리" 14,245. A baseline with no related app counts as 0; unknown rating counts are not compared; a failed comparison search gets its own warning. Phrases that sit before the baseline in the idea modify it and are not compared ("동네 카페" in "동네 카페 재고 관리 앱" used to flag Naver Cafe, 715,204 ratings).
+- App Store rows whose genre is Games are `unrelated` unless the idea or query mentions a game. An app with "game" in its name counts as a game too, whatever its genre ("Super Panda Cafe- Cooking Game"). "cafe inventory" went from CROWDED (65.4, confidence high, driven by Cafeland's 37,728 ratings) to FILLING UP (39.4, medium); 14 of 20 rows were games.
+- A row that shares only the words modifying the phrase's head is `unrelated`: "La La Land Cafe" for "cafe inventory" is a cafe's own app, not an inventory tool. Function words (app, tracker, planner, management, 관리, 정리 ...) are not heads, so "Receipt Scanner" still fits "receipt tracker". Live "cafe inventory": FILLING UP 45.4 to BLUE OCEAN 19.4; "menu planner", "receipt tracker" and the Korean checks unchanged.
+
 ### Fixed (MCP server)
 - A non-UTF-8 locale (Windows pipes use the code page, e.g. cp949) crashed the server on the first Korean line; stdin and stdout are now UTF-8.
 - `timeout: 1e309` or `NaN` produced `Infinity`/`NaN` in the reply, which strict JSON parsers reject; non-finite numbers are input errors and replies are written with `allow_nan=False`.
 - `null` arguments raised an internal error (`-32603`); they now mean "use the default". Ideas over 1,000 characters and keywords over 120 are refused; `timeout` is capped at 60 s and `deadline` at 600 s.
-- Korean baselines: the other Korean phrases are also searched on the KR App Store (`sources.appstore.other_phrases`). When one finds an established app (1,000+ ratings) with 10x the baseline's most-rated related app, a leading warning names it and confidence drops to low; otherwise a Korean baseline is capped at medium, since GitHub and Hacker News barely index Korean. Explicit `--keywords` order is never changed. Live: "경비 정리" 334 ratings vs "영수증 관리" 14,245. A baseline with no related app counts as 0; unknown rating counts are not compared; a failed comparison search gets its own warning. Phrases that sit before the baseline in the idea modify it and are not compared ("동네 카페" in "동네 카페 재고 관리 앱" used to flag Naver Cafe, 715,204 ratings).
-- App Store rows whose genre is Games are `unrelated` unless the idea or query mentions a game. An app with "game" in its name counts as a game too, whatever its genre ("Super Panda Cafe- Cooking Game"). "cafe inventory" went from CROWDED (65.4, confidence high, driven by Cafeland's 37,728 ratings) to FILLING UP (39.4, medium); 14 of 20 rows were games.
-- A row that shares only the words modifying the phrase's head is `unrelated`: "La La Land Cafe" for "cafe inventory" is a cafe's own app, not an inventory tool. Function words (app, tracker, planner, management, 관리, 정리 ...) are not heads, so "Receipt Scanner" still fits "receipt tracker". Live "cafe inventory": FILLING UP 45.4 to BLUE OCEAN 19.4; "menu planner", "receipt tracker" and the Korean checks unchanged.
 - MCP notes name arguments (`keywords`, `detail="full"`, `dev=true`), not CLI flags (only check.py's own flags are rewritten, so an idea like "a--b" and URLs keep their dashes); the iTunes cap warning says "20 apps per query" instead of "--limit".
 - MCP summary keeps `components` (same top-level keys as the full report).
 - The MCP server ignores a leading UTF-8 BOM (PowerShell pipes add one; Windows check).
@@ -43,7 +45,7 @@ Scores for the same idea differ from 1.1.0: rows judged unrelated no longer coun
 - Korean Key evidence reads naturally (`평가 14,245건`, `댓글 10개`).
 
 ### Tests and evals
-- 125 unit tests (from 89): fit labels, scope, coverage, the full pipeline from a fake `urlopen` (unrelated rows, rate limit + timeout, everything down), scores that land exactly on 75.0/74.9, 55.0/54.9 and 30.0/29.9, backoff, cache, `--deadline`, and an MCP round trip with the server as a subprocess.
+- 152 unit tests (from 89): fit labels, scope, coverage, the full pipeline from a fake `urlopen` (unrelated rows, rate limit + timeout, everything down), scores that land exactly on 75.0/74.9, 55.0/54.9 and 30.0/29.9, backoff, cache, `--deadline`, and an MCP round trip with the server as a subprocess.
 - `evals/cases.json`: 22 ideas (from 14) and 10 `relevance_cases` checked offline. The 8 new ideas passed `--live` on 2026-12-08.
 
 ### Docs
