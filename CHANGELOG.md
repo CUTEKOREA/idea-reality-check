@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.1 — 2026-12-09
+
+Fixes found by an adversarial review of the last three 1.2.0 scoring fixes. Scores change only for the inputs below; "menu planner", "receipt tracker", "habit tracker", "to-do list app for students", "cafe inventory" and the Korean expense checks keep their 1.2.0 verdicts (live, 2026-12-09).
+
+### Fixed
+- Korean comparison phrases: a phrase is a modifier of the baseline only when it comes before it in the same noun chain of the idea. 1.2.0 compared raw text positions, so "동네 카페 재고를 관리하는 앱" (particle and verb form) compared "동네 카페" again and raised the Naver Cafe warning (715,204 ratings; confidence low, now medium), and "영수증 관리 또는 경비 정리" dropped "영수증 관리", an alternative joined by 또는.
+- An app with "game" in its name is no longer dropped when it names every word of the searched phrase ("Game Plan Daily Planner" for "daily planner"). Apps in the Games genre are still dropped for non-game ideas.
+- Head words are read after particle stripping and stemming: "trackers" is a function word like "tracker", and "카페의 재고" reads like "카페 재고".
+
+### Tests
+- 155 unit tests; each of the three new regression tests fails on 1.2.0.
+
 ## 1.2.0 — 2026-12-09
 
 Scores for the same idea differ from 1.1.0: rows judged unrelated no longer count, saturation and the reality signal no longer share inputs, and 0 paid apps no longer counts as zero monetization. Re-scoring the 1.1.0 sample data for "AI receipt tracker for freelancers" moves it from `RED OCEAN` (75.9, reality 52) to `CROWDED` (72.5, reality 59).

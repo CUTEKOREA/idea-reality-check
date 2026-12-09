@@ -69,7 +69,7 @@ python3 scripts/check.py "receipt tracker" --json --deadline 20 --cache-dir ~/.c
 
 ```bash
 git clone https://github.com/CUTEKOREA/idea-reality-check.git .agents/skills/idea-reality-check
-python3 .agents/skills/idea-reality-check/scripts/check.py --version   # 확인: "idea-reality-check 1.2.0"
+python3 .agents/skills/idea-reality-check/scripts/check.py --version   # 확인: "idea-reality-check 1.2.1"
 ```
 
 경로는 2026-12-09에 공식 문서로 확인했습니다: [Codex Agent Skills](https://developers.openai.com/codex/skills), [Cursor Agent Skills](https://cursor.com/docs/skills). 새 스킬이 안 보이면 에이전트를 다시 시작하세요.

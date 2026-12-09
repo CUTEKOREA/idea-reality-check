@@ -36,7 +36,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-__version__ = "1.2.0"
+__version__ = "1.2.1"
 
 USER_AGENT = (
     "idea-reality-check/%s (+https://github.com/CUTEKOREA/idea-reality-check)" % __version__
@@ -934,10 +934,15 @@ FUNCTION_HEADS = KO_GENERIC_HEADS | set(
 )
 
 
+_FUNCTION_STEMS = {_stem(word) for word in FUNCTION_HEADS}
+
+
 def _phrase_modifiers(phrase: str):
     """(stems of the words before the head noun, the head) for a searched phrase.
-    "cafe inventory" -> ({"cafe"}, "inventory"); "inventory management" -> (set(), "inventory")."""
-    core = [token for token in _keyword_tokens(phrase) if token not in FUNCTION_HEADS]
+    "cafe inventory" -> ({"cafe"}, "inventory"); "inventory management" -> (set(), "inventory").
+    Words are particle-stripped (idea_terms) and compared as stems, so "trackers" and
+    "카페의 재고" read like "tracker" and "카페 재고"."""
+    core = [token for token in idea_terms(phrase) if _stem(token) not in _FUNCTION_STEMS]
     if len(core) < 2:
         return set(), core[0] if core else ""
     return {_stem(token) for token in core[:-1]}, core[-1]
@@ -1003,9 +1008,9 @@ def annotate_relevance(queries, idea: str):
         about_games = bool(_GAME_WORDS.search("%s %s" % (idea or "", query.get("keyword") or "")))
         for item in query.get("items") or []:
             name, text = _row_text(source, item)
-            if source == "itunes" and not about_games and (
-                item.get("genre") in GAME_GENRES or _GAME_WORDS.search(item.get("name") or "")
-            ):
+            label, reason = classify_relevance(name, text, query.get("keyword") or "", idea)
+            named_game = label != "direct" and _GAME_WORDS.search(item.get("name") or "")
+            if source == "itunes" and not about_games and (item.get("genre") in GAME_GENRES or named_game):
                 # "cafe inventory" returns cafe-management games with tens of thousands of ratings;
                 # some file under Education or Entertainment but say "Game" in the name.
                 item["relevance"] = "unrelated"
@@ -1015,7 +1020,6 @@ def annotate_relevance(queries, idea: str):
                     else 'a game ("game" in its name); the idea is not a game'
                 )
                 continue
-            label, reason = classify_relevance(name, text, query.get("keyword") or "", idea)
             item["relevance"] = label
             item["relevance_reason"] = reason
 
@@ -1353,6 +1357,19 @@ def verdict_sentence(tier, keyword, facts, lang="en"):
 
 
 STRONGER_PHRASE_FACTOR = 10
+
+
+def _modifies(phrase, primary, idea):
+    """True when `phrase` comes before `primary` in one noun chain of the idea.
+    Runs split at stopwords, commas and 또는, and particles are already stripped, so
+    "동네 카페 재고를 관리하는 앱" counts and "영수증 관리 또는 경비 정리" does not."""
+    def at(run, words):
+        return next((i for i in range(len(run) - len(words) + 1) if run[i:i + len(words)] == words), None)
+    for run in _word_runs(idea or ""):
+        start, base = at(run, phrase.split()), at(run, primary.split())
+        if start is not None and base is not None and start < base:
+            return True
+    return False
 
 
 def _max_related_ratings(queries):
@@ -1956,7 +1973,7 @@ def build_report(
             left = remaining()
             # Korean is head-final: a phrase that sits before the baseline in the idea modifies it
             # ("동네 카페" in "동네 카페 재고 관리"), so it is a niche of the idea, not another name for it.
-            modifier = bool(idea) and kw in idea and primary in idea and idea.index(kw) < idea.index(primary)
+            modifier = _modifies(kw, primary, idea)
             if kw != primary and not modifier and is_korean(kw) and " " in kw and (left is None or left > timeout):
                 ios_alternatives.append(call("appstore", itunes_query, kw, "kr", 20))
 

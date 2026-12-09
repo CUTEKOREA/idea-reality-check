@@ -1646,6 +1646,21 @@ class GameAppTests(unittest.TestCase):
         self.assertEqual(item["relevance"], "unrelated")
         self.assertIn("in its name", item["relevance_reason"])
 
+    def test_an_exact_match_named_game_is_not_a_game(self):
+        def itunes(keyword, timeout=None, country="us", limit=20):
+            item = ios_item(name="Game Plan Daily Planner", ratings=12000)
+            item.update(genre="Productivity", description="Daily planner for tasks and appointments")
+            return ok_query("itunes", keyword, 1, [item], country=country)
+        with FakeProviders(itunes=itunes):
+            report = check.build_report("daily planner", ["daily planner"], lang="en", timeout=5)
+        self.assertEqual(report["sources"]["appstore"]["queries"][0]["items"][0]["relevance"], "direct")
+        self.assertEqual(report["facts"]["ios_max_ratings"], 12000)
+
+    def test_plural_function_words_and_particles_read_the_same(self):
+        label = lambda name, phrase: check.classify_relevance(name, "", phrase, phrase)[0]
+        self.assertEqual(label("Habit Streaks", "habit tracker"), label("Habit Streaks", "habit trackers"))
+        self.assertEqual(label("네이버 카페", "카페의 재고"), "unrelated")
+
     def test_games_count_when_the_idea_is_a_game(self):
         with FakeProviders(itunes=self._itunes):
             report = check.build_report("cafe management game", ["cafe game"], lang="en", timeout=5)
@@ -1707,6 +1722,18 @@ class KoreanBaselineTests(unittest.TestCase):
             report = check.build_report("동네 카페 재고 관리 앱", ["재고 관리", "카페 재고", "동네 카페"], lang="ko", timeout=5)
         self.assertEqual(report["sources"]["appstore"]["other_phrases"], [])
         self.assertFalse(any("715,204" in w for w in report["warnings"]))
+
+    def test_modifiers_are_read_from_the_noun_chain_not_the_raw_text(self):
+        ratings = {"경비 정리": 334, "영수증 관리": 14245, "재고 관리": 180, "동네 카페": 715204, "카페 재고": 50000}
+        cases = [
+            ("영수증 관리 또는 경비 정리", ["경비 정리", "영수증 관리"], ["영수증 관리"]),  # an alternative, not a modifier
+            ("동네 카페 재고를 관리하는 앱", None, []),  # particles and verb forms do not hide the chain
+        ]
+        for idea, keywords, expected in cases:
+            keywords = keywords or check.extract_keywords(idea, 5)
+            with FakeProviders(itunes=self._itunes(ratings)):
+                report = check.build_report(idea, keywords, lang="ko", timeout=5)
+            self.assertEqual([q["keyword"] for q in report["sources"]["appstore"]["other_phrases"]], expected, idea)
 
     def test_english_ideas_do_not_search_other_phrases(self):
         with FakeProviders():
