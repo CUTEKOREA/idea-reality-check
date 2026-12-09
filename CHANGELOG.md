@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0 — unreleased
+## 1.2.0 — 2026-12-09
 
 Scores for the same idea differ from 1.1.0: rows judged unrelated no longer count, saturation and the reality signal no longer share inputs, and 0 paid apps no longer counts as zero monetization. Re-scoring the 1.1.0 sample data for "AI receipt tracker for freelancers" moves it from `RED OCEAN` (75.9, reality 52) to `CROWDED` (72.5, reality 59).
 
