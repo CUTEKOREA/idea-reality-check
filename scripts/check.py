@@ -1003,10 +1003,17 @@ def annotate_relevance(queries, idea: str):
         about_games = bool(_GAME_WORDS.search("%s %s" % (idea or "", query.get("keyword") or "")))
         for item in query.get("items") or []:
             name, text = _row_text(source, item)
-            if source == "itunes" and item.get("genre") in GAME_GENRES and not about_games:
-                # "cafe inventory" returns cafe-management games with tens of thousands of ratings.
+            if source == "itunes" and not about_games and (
+                item.get("genre") in GAME_GENRES or _GAME_WORDS.search(item.get("name") or "")
+            ):
+                # "cafe inventory" returns cafe-management games with tens of thousands of ratings;
+                # some file under Education or Entertainment but say "Game" in the name.
                 item["relevance"] = "unrelated"
-                item["relevance_reason"] = "a game (App Store genre %s); the idea is not a game" % item["genre"]
+                item["relevance_reason"] = (
+                    "a game (App Store genre %s); the idea is not a game" % item["genre"]
+                    if item.get("genre") in GAME_GENRES
+                    else 'a game ("game" in its name); the idea is not a game'
+                )
                 continue
             label, reason = classify_relevance(name, text, query.get("keyword") or "", idea)
             item["relevance"] = label

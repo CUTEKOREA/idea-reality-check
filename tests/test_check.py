@@ -1635,6 +1635,17 @@ class GameAppTests(unittest.TestCase):
         self.assertEqual(label("재고 알리미", "재고 관리", "Business"), "adjacent")
         self.assertEqual(label("네이버 카페", "카페 재고", "Social Networking"), "unrelated")
 
+    def test_a_game_filed_under_another_genre_is_caught_by_its_name(self):
+        def itunes(keyword, timeout=None, country="us", limit=20):
+            game = ios_item(name="Super Panda Cafe- Cooking Game", ratings=204)
+            game["genre"] = "Education"
+            return ok_query("itunes", keyword, 1, [game], country=country)
+        with FakeProviders(itunes=itunes):
+            report = check.build_report("cafe inventory app", ["cafe inventory"], lang="en", timeout=5)
+        item = report["sources"]["appstore"]["queries"][0]["items"][0]
+        self.assertEqual(item["relevance"], "unrelated")
+        self.assertIn("in its name", item["relevance_reason"])
+
     def test_games_count_when_the_idea_is_a_game(self):
         with FakeProviders(itunes=self._itunes):
             report = check.build_report("cafe management game", ["cafe game"], lang="en", timeout=5)
