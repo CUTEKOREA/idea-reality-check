@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed (scoring)
+- An App Store app counts as a game by its name only when a part of the name ends in "game" ("Cafe- Cooking Game"). "Game Plan Planner", where "game" modifies the head word, is no longer dropped as a game when it only partly matches the query.
+
 ## 1.2.1 — 2026-12-09
 
 Fixes found by an adversarial review of the last three 1.2.0 scoring fixes. Scores change only for the inputs below; "menu planner", "receipt tracker", "habit tracker", "to-do list app for students", "cafe inventory" and the Korean expense checks keep their 1.2.0 verdicts (live, 2026-12-09).
