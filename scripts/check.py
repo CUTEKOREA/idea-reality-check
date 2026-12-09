@@ -997,8 +997,9 @@ def _row_text(source: str, item):
 
 GAME_GENRES = ("Games", "게임")
 _GAME_WORDS = re.compile(r"\bgam(e|es|ing)\b|게임", re.IGNORECASE)
-# Any symbol but "&" and "'" ends a name segment ("Games & Puzzles", "Papa's Cafe" stay whole).
-_NAME_SEGMENTS = re.compile(r"[^\w\s&']+")
+# Any symbol but "&" and apostrophes ends a name segment ("Games & Puzzles", "Papa’s Cafe" stay whole);
+# a dot between digits is a version number ("Game 7.0 Stats").
+_NAME_SEGMENTS = re.compile(r"(?<!\d)\.|\.(?!\d)|[^\w\s&'’.]+")
 # Words that may follow "game" when the app is still a game: "Cafe Game Simulator", "Cooking Games for Kids 2".
 _GAME_TAIL = {"sim", "simulator", "simulators", "tycoon", "for", "kids", "free", "online", "offline", "hd", "edition"}
 
@@ -1012,7 +1013,8 @@ def _named_game(name):
     for segment in _NAME_SEGMENTS.split(name or ""):
         words = re.findall(r"\w+", segment.lower())
         for i, word in enumerate(words):
-            if word in ("game", "games", "gaming") or word.endswith("게임"):
+            # "Scorekeeper for Board Games" is a tool for games; "Cooking Games for Kids" is a game.
+            if (word in ("game", "games", "gaming") or word.endswith("게임")) and "for" not in words[:i]:
                 if all(w in _GAME_TAIL or w.isdigit() for w in words[i + 1:]):
                     return True
     return False
@@ -1028,7 +1030,9 @@ def annotate_relevance(queries, idea: str):
         for item in query.get("items") or []:
             name, text = _row_text(source, item)
             label, reason = classify_relevance(name, text, query.get("keyword") or "", idea)
-            named_game = _named_game(item.get("name"))
+            # An exact match is dropped only by its App Store genre: a name like "Scorekeeper for
+            # Board Games" can be a direct competitor of a non-game idea.
+            named_game = label != "direct" and _named_game(item.get("name"))
             if source == "itunes" and not about_games and (item.get("genre") in GAME_GENRES or named_game):
                 # "cafe inventory" returns cafe-management games with tens of thousands of ratings;
                 # some file under Education or Entertainment but say "Game" in the name.

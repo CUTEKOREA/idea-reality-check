@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed (scoring)
+- Tools for games are kept: "Scorekeeper for Board Games" ("game" after "for") is not read as a game, and an exact match is dropped only when its App Store genre is a game. This reverts part of 1.2.3, so a non-game-genre game whose description matches the query exactly ("Super Panda Cafe- Cooking Game") is kept again.
+- A curly apostrophe ("Board Games’ Scorekeeper") and a dot between digits ("Game 7.0 Stats") no longer split an app name.
+
 ## 1.2.3 — 2026-12-09
 
 ### Fixed (scoring)
