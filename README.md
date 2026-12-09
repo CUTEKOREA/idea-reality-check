@@ -91,7 +91,7 @@ For `동네 분식집 운영 관리 앱`, a 1.1.0 run on 2026-12-08 said `BLUE O
 ```bash
 # example: Codex, per project
 git clone https://github.com/CUTEKOREA/idea-reality-check.git .agents/skills/idea-reality-check
-python3 .agents/skills/idea-reality-check/scripts/check.py --version   # smoke test: prints "idea-reality-check 1.2.3"
+python3 .agents/skills/idea-reality-check/scripts/check.py --version   # smoke test: prints "idea-reality-check 1.2.4"
 ```
 
 Paths checked on 2026-12-09 against the official docs: [Codex Agent Skills](https://developers.openai.com/codex/skills) (repo `.agents/skills` from the working directory up to the repo root, user `$HOME/.agents/skills`, `$` to mention a skill) and [Cursor Agent Skills](https://cursor.com/docs/skills) (`.cursor/skills/`, `~/.cursor/skills/`, also `.agents/skills/`; `/` to invoke). Restart the agent if a new skill does not show up.
