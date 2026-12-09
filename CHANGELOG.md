@@ -24,6 +24,10 @@ Scores for the same idea differ from 1.1.0: rows judged unrelated no longer coun
 - A non-UTF-8 locale (Windows pipes use the code page, e.g. cp949) crashed the server on the first Korean line; stdin and stdout are now UTF-8.
 - `timeout: 1e309` or `NaN` produced `Infinity`/`NaN` in the reply, which strict JSON parsers reject; non-finite numbers are input errors and replies are written with `allow_nan=False`.
 - `null` arguments raised an internal error (`-32603`); they now mean "use the default". Ideas over 1,000 characters and keywords over 120 are refused; `timeout` is capped at 60 s and `deadline` at 600 s.
+- Korean baselines: the other Korean phrases are also searched on the KR App Store (`sources.appstore.other_phrases`). When one finds an established app (1,000+ ratings) with 10x the baseline's most-rated related app, a leading warning names it and confidence drops to low; otherwise a Korean baseline is capped at medium, since GitHub and Hacker News barely index Korean. Explicit `--keywords` order is never changed. Live: "경비 정리" 334 ratings vs "영수증 관리" 14,245.
+- MCP notes name arguments (`keywords`, `detail="full"`, `dev=true`), not CLI flags; the iTunes cap warning says "20 apps per query" instead of "--limit".
+- MCP summary keeps `components` (same top-level keys as the full report).
+- The MCP server ignores a leading UTF-8 BOM (PowerShell pipes add one; Windows check).
 - `cache_hits` and the cache warning count only the current check, not the whole MCP session.
 - A `notifications/cancelled` whose `requestId` is not a string or integer is ignored (`true` used to cancel request `1`).
 - Envelope errors: `{}`, ids that are not a string or integer, non-object `params`, `initialize` without `protocolVersion`, and non-object `arguments` get JSON-RPC errors instead of silence or a tool result. Error texts name arguments (`limit`), not CLI flags (`--limit`).

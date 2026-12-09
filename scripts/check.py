@@ -1312,6 +1312,33 @@ def verdict_sentence(tier, keyword, facts, lang="en"):
 # ---------------------------------------------------------------------------
 
 
+STRONGER_PHRASE_FACTOR = 10
+
+
+def _max_related_ratings(queries):
+    ratings = [
+        item.get("ratings") or 0
+        for query in queries if query.get("status") == "ok"
+        for item in (query.get("items") or []) if item.get("relevance") != "unrelated"
+    ]
+    return max(ratings) if ratings else None
+
+
+def stronger_app_phrase(primary, ios_queries, alternatives):
+    """(phrase, its max ratings, baseline max ratings) when another phrase's App Store
+    evidence dwarfs the baseline's: an established app (1,000+ ratings) and 10x the baseline."""
+    base = _max_related_ratings([query for query in ios_queries if query.get("country") == "kr"])
+    if base is None:
+        return None
+    best = None
+    for query in alternatives:
+        top = _max_related_ratings([query])
+        if top and top >= ESTABLISHED_APP_RATINGS and top >= STRONGER_PHRASE_FACTOR * max(base, 1):
+            if best is None or top > best[1]:
+                best = (query.get("keyword"), top, base)
+    return best
+
+
 def _safe_call(func, keyword, *args, **kwargs):
     """Run a provider and never let an unexpected bug kill the whole report."""
     try:
@@ -1637,8 +1664,8 @@ def _build_warnings(sources, facts, primary, candidates, dev_mode, lang="en", au
         warnings.append(
             _t(
                 ko,
-                "iTunes resultCount is capped by --limit; treat it as presence of apps, not as market size.",
-                "iTunes resultCount는 --limit에서 잘립니다. 시장 규모가 아니라 앱 존재 신호로만 보세요.",
+                "iTunes resultCount is capped at 20 apps per query; treat it as presence of apps, not as market size.",
+                "iTunes resultCount는 질의당 20개에서 잘립니다. 시장 규모가 아니라 앱 존재 신호로만 보세요.",
             )
         )
     if facts.get("hn_total") is not None:
@@ -1877,7 +1904,16 @@ def build_report(
         call("appstore", itunes_query, primary, country, max(20, limit)) for country in countries
     ]
 
-    annotate_relevance(gh_queries + hn_queries + ios_queries, idea or " ".join(candidates))
+    # GitHub barely indexes Korean, so for Korean phrases the KR App Store carries the verdict.
+    # Search it for the other Korean phrases too, to say when one of them names a far bigger category.
+    ios_alternatives = []
+    if lang in ("ko", "both") and is_korean(primary):
+        for kw in candidates:
+            left = remaining()
+            if kw != primary and is_korean(kw) and " " in kw and (left is None or left > timeout):
+                ios_alternatives.append(call("appstore", itunes_query, kw, "kr", 20))
+
+    annotate_relevance(gh_queries + hn_queries + ios_queries + ios_alternatives, idea or " ".join(candidates))
 
     if dev is None:
         dev_mode, dev_reason = detect_dev_mode(idea, candidates)
@@ -1897,12 +1933,19 @@ def build_report(
 
     facts = build_facts(primary, gh_queries, hn_queries, ios_queries, npm_queries, name_checks)
     verdict = score_facts(facts)
+    stronger = stronger_app_phrase(primary, ios_queries, ios_alternatives)
+    if is_korean(primary) and verdict["confidence"] in ("high", "medium"):
+        # Two of the three sources barely index Korean; the call rests on one storefront.
+        cap = "low" if stronger else "medium"
+        if verdict["confidence"] == "high" or cap == "low":
+            verdict["confidence"] = cap
     verdict["summary"] = verdict_sentence(verdict["saturation_tier"], primary, verdict, lang)
 
     sources = {
         "github": {"endpoint": GITHUB_ENDPOINT, "status": _rollup(gh_queries), "queries": gh_queries},
         "hackernews": {"endpoint": HN_ENDPOINT, "status": _rollup(hn_queries), "queries": hn_queries},
-        "appstore": {"endpoint": ITUNES_ENDPOINT, "status": _rollup(ios_queries), "queries": ios_queries},
+        "appstore": {"endpoint": ITUNES_ENDPOINT, "status": _rollup(ios_queries), "queries": ios_queries,
+                     "other_phrases": ios_alternatives},
         "npm": {"endpoint": NPM_SEARCH_ENDPOINT, "status": _rollup(npm_queries), "queries": npm_queries},
         "package_names": name_checks,
         "product_hunt": {
@@ -1935,6 +1978,20 @@ def build_report(
                 % (deadline, len(not_sent), ", ".join(not_sent)),
                 "부분 결과: --deadline %g초가 지나 요청 %d건을 보내지 않았습니다(%s). 그 가중치는 응답한 출처로 나눠 계산했습니다."
                 % (deadline, len(not_sent), ", ".join(not_sent)),
+            ),
+        )
+    if stronger:  # inserted last so it leads the notes
+        keyword, best, base = stronger
+        warnings.insert(
+            0,
+            _t(
+                lang == "ko",
+                '"%s" finds far stronger App Store evidence than the baseline "%s": its most-rated related app has %s ratings versus %s. '
+                "If that phrase names the category better, re-run with it first in --keywords. Confidence is capped at low."
+                % (keyword, primary, _fmt_int(best), _fmt_int(base)),
+                "「%s」 검색이 기준 키워드 「%s」보다 App Store 근거가 훨씬 강합니다(관련 앱 최다 평가 %s건 대 %s건). "
+                "그 말이 카테고리 이름에 더 가깝다면 --keywords 맨 앞에 두고 다시 돌리세요. 신뢰도는 낮음으로 제한했습니다."
+                % (keyword, primary, _fmt_int(best), _fmt_int(base)),
             ),
         )
     verdict["sources_ok"] = list(facts.get("_ok_sources") or [])

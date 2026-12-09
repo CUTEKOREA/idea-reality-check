@@ -62,8 +62,9 @@ TOOL = {
         "return a saturation verdict with competitors' URLs. Numbers come only from the APIs; "
         "failed sources are marked, never filled in. By default structuredContent is a summary "
         "(verdict, scores, warnings, top 3 relevant rows per query); pass detail=\"full\" for "
-        "every row, identical to `check.py --json`. A Korean idea searches the KR App Store "
-        "unless lang is given. Usually 5-30 seconds; up to about 2 minutes when a source times "
+        "every row, the same report as `check.py --json`. A Korean idea searches the KR App Store "
+        "unless lang is given; for Korean ideas also pass keywords that name the category as it is "
+        "sold (e.g. [\"영수증 관리\", \"가계부\"]), because GitHub and Hacker News barely index Korean. Usually 5-30 seconds; up to about 2 minutes when a source times "
         "out or GitHub's rate limit (10 searches/minute without a token) needs a wait."
     ),
     "inputSchema": {
@@ -117,9 +118,38 @@ def _write(payload):
         sys.stdout.flush()
 
 
+# check.py speaks in CLI flags (--limit, --cache-dir); MCP clients know argument names.
+MCP_WORDING = (
+    ("or wait a minute and re-run with --cache-dir so answers that already worked are not fetched again",
+     "or wait a minute and call again; answers that already worked are cached for this session"),
+    ("1분 뒤 --cache-dir를 붙여 다시 실행하면 이미 받은 응답은 다시 가져오지 않습니다",
+     "1분 뒤 다시 호출하면 이미 받은 응답은 이 세션의 캐시에서 씁니다"),
+    ("the --cache-dir cache", "the session cache"),
+    ("--cache-dir 캐시", "세션 캐시"),
+    ("--dev/--no-dev", "the dev argument"),
+    ("use --dev to force a package check", "set dev=true to force a package check"),
+    ("--json", 'detail="full"'),
+)
+
+
+def mcp_wording(text):
+    for cli, mcp in MCP_WORDING:
+        text = text.replace(cli, mcp)
+    return re.sub(r"--([a-z][a-z-]*)", lambda match: match.group(1).replace("-", "_"), text)
+
+
 def _mcp_message(exc):
-    # check.py speaks in CLI flags (--limit); MCP clients know argument names.
-    return re.sub(r"--([a-z_]+)", r"\1", str(exc))
+    return mcp_wording(str(exc))
+
+
+def mcp_report(report):
+    """The report with its notes in MCP terms; scores and rows untouched."""
+    out = dict(report)
+    out["warnings"] = [mcp_wording(text) for text in report.get("warnings") or []]
+    out["limits"] = [mcp_wording(text) for text in report.get("limits") or []]
+    out["input"] = dict(report["input"], dev_reason=mcp_wording(report["input"].get("dev_reason") or ""))
+    out["verdict"] = dict(report["verdict"], summary=mcp_wording(report["verdict"].get("summary") or ""))
+    return out
 
 
 def _number(arguments, key, default, kind, maximum=None):
@@ -194,32 +224,37 @@ def top_rows(items, limit=SUMMARY_ROWS):
 
 def summarize(report):
     """The report minus bulk: top relevant rows per query, manual checks as links."""
-    out = {key: value for key, value in report.items() if key not in ("sources", "components", "manual_checks")}
+    out = {key: value for key, value in report.items() if key not in ("sources", "manual_checks")}
     out["detail"] = "summary"
     sources = {}
     for name, block in report["sources"].items():
         if not (isinstance(block, dict) and "queries" in block):
             sources[name] = block
             continue
-        queries = []
-        for query in block.get("queries") or []:
-            entry = {key: query[key] for key in SUMMARY_QUERY_KEYS if query.get(key) is not None}
-            items = query.get("items") or []
-            kept = [
-                {key: item[key] for key in SUMMARY_ITEM_KEYS if item.get(key) is not None}
-                for item in top_rows(items)
-            ]
-            entry["items"] = kept
-            if len(items) > len(kept):
-                entry["rows_not_shown"] = len(items) - len(kept)
-            queries.append(entry)
-        sources[name] = {"status": block.get("status"), "queries": queries}
+        sources[name] = {"status": block.get("status"), "queries": _summarize_queries(block.get("queries") or [])}
+        if block.get("other_phrases"):
+            sources[name]["other_phrases"] = _summarize_queries(block["other_phrases"])
     out["sources"] = sources
     out["manual_checks"] = [
         {key: site[key] for key in ("site", "url", "web_search", "record", "status") if key in site}
         for site in report.get("manual_checks") or []
     ]
     return out
+
+
+def _summarize_queries(queries_in):
+    queries = []
+    for query in queries_in:
+        entry = {key: query[key] for key in SUMMARY_QUERY_KEYS if query.get(key) is not None}
+        items = query.get("items") or []
+        entry["items"] = [
+            {key: item[key] for key in SUMMARY_ITEM_KEYS if item.get(key) is not None}
+            for item in top_rows(items)
+        ]
+        if len(items) > len(entry["items"]):
+            entry["rows_not_shown"] = len(items) - len(entry["items"])
+        queries.append(entry)
+    return queries
 
 
 def summary_text(report):
@@ -246,7 +281,7 @@ def summary_text(report):
     if not report["verdict"]["sources_ok"]:
         lines += ["", "No source answered: this is not a verdict. Retry in a minute."]
     lines += ["", 'Every row: call again with detail="full". Manual checks (Product Hunt and others): see manual_checks.']
-    return "\n".join(lines) + "\n"
+    return mcp_wording("\n".join(lines) + "\n")
 
 
 def run_check(plan, say=None, sleep=None):
@@ -256,6 +291,7 @@ def run_check(plan, say=None, sleep=None):
         plan["idea"], plan["keywords"], lang=plan["lang"], timeout=plan["timeout"], limit=plan["limit"],
         dev=plan["dev"], progress=say or log, deadline=plan["deadline"], sleep=sleep,
     )
+    report = mcp_report(report)
     return {
         "content": [{"type": "text", "text": summary_text(report)}],
         "structuredContent": report if plan["detail"] == "full" else summarize(report),
@@ -425,7 +461,7 @@ class Server:
         return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
     def feed(self, line):
-        line = line.strip()
+        line = line.strip().lstrip("\ufeff")  # PowerShell pipes start with a UTF-8 BOM
         if not line:
             return
         try:

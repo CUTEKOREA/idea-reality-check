@@ -1445,7 +1445,7 @@ class McpServerTests(unittest.TestCase):
         summary = by_id[1]["result"]["structuredContent"]
         full = by_id[2]["result"]["structuredContent"]
         self.assertEqual(summary["detail"], "summary")
-        self.assertNotIn("components", summary)
+        self.assertEqual(sorted(summary), sorted(set(full) | {"detail"}))  # same top-level keys as full
         self.assertEqual(summary["verdict"], full["verdict"])
         self.assertLessEqual(max(len(q["items"]) for q in summary["sources"]["github"]["queries"]), 3)
         self.assertIn("components", full)
@@ -1585,6 +1585,12 @@ class McpServerThreadTests(unittest.TestCase):
         self.server.close()
         self.assertEqual(self._ids(), [2])  # the running check was cancelled: no response
 
+    def test_a_leading_byte_order_mark_is_ignored(self):
+        self.server.feed("\ufeff" + json.dumps({"jsonrpc": "2.0", "id": 7, "method": "ping"}))
+        self.server.close()
+        self.assertEqual(self._ids(), [7])
+        self.assertNotIn("error", self.out[0])
+
     def test_malformed_cancel_is_ignored(self):
         self._send(self._call(1))
         self.assertTrue(self.started.wait(5))
@@ -1603,6 +1609,37 @@ class McpServerThreadTests(unittest.TestCase):
         self.server.close()
         self.assertEqual(self._ids(), [4, 1, 2, 3])
         self.assertIsInstance(self.out[-1], list)
+
+
+class KoreanBaselineTests(unittest.TestCase):
+    """GitHub and HN barely index Korean, so the KR App Store decides; another phrase can dwarf the baseline."""
+
+    def _itunes(self, ratings_by_keyword):
+        def itunes(keyword, timeout=None, country="us", limit=20):
+            query = ok_query("itunes", keyword, 1, [ios_item(name="%s 앱" % keyword, ratings=ratings_by_keyword.get(keyword, 0))])
+            query["country"] = country
+            return query
+        return itunes
+
+    def test_a_much_stronger_phrase_is_named_and_caps_confidence(self):
+        with FakeProviders(itunes=self._itunes({"경비 정리": 334, "영수증 관리": 14245})):
+            report = check.build_report("경비 정리, 영수증 관리", ["경비 정리", "영수증 관리"], lang="ko", timeout=5)
+        self.assertEqual(report["baseline"]["keyword"], "경비 정리")  # explicit order is kept
+        self.assertEqual(report["verdict"]["confidence"], "low")
+        self.assertIn("영수증 관리", report["warnings"][0])
+        self.assertIn("14,245", report["warnings"][0])
+        self.assertEqual([q["keyword"] for q in report["sources"]["appstore"]["other_phrases"]], ["영수증 관리"])
+
+    def test_similar_phrases_raise_no_warning_but_confidence_stays_below_high(self):
+        with FakeProviders(itunes=self._itunes({"경비 정리": 3000, "영수증 관리": 5000})):
+            report = check.build_report("경비 정리, 영수증 관리", ["경비 정리", "영수증 관리"], lang="ko", timeout=5)
+        self.assertFalse(any("영수증 관리" in warning and "App Store" in warning for warning in report["warnings"]))
+        self.assertNotEqual(report["verdict"]["confidence"], "high")
+
+    def test_english_ideas_do_not_search_other_phrases(self):
+        with FakeProviders():
+            report = check.build_report("receipt tracker", ["receipt tracker", "expense app"], lang="en", timeout=5)
+        self.assertEqual(report["sources"]["appstore"]["other_phrases"], [])
 
 
 class McpSummaryTests(unittest.TestCase):
@@ -1627,6 +1664,23 @@ class McpSummaryTests(unittest.TestCase):
         with FakeProviders():
             result = mcp_server.run_check(plan, say=lambda message: None)
         self.assertEqual(result["structuredContent"]["input"]["cache_hits"], 0)
+
+    def test_notes_name_mcp_arguments_not_cli_flags(self):
+        import mcp_server
+
+        def github(keyword, *args, **kwargs):
+            query = failed_query("rate_limited", "github", keyword, "HTTP 403 rate limited")
+            query["retry_wait"] = 600
+            return query
+
+        plan = mcp_server.parse_arguments({"idea": "receipt tracker for freelancers", "detail": "full"})
+        with FakeProviders(github=github):
+            result = mcp_server.run_check(plan, say=lambda message: None)
+        report = result["structuredContent"]
+        notes = report["warnings"] + report["limits"] + [report["input"]["dev_reason"], result["content"][0]["text"]]
+        self.assertTrue(any("GITHUB_TOKEN" in note for note in notes))  # the rate-limit advice is there
+        for note in notes:
+            self.assertNotRegex(note, r"--[a-z]", note)
 
     def test_huge_integers_are_input_errors(self):
         import mcp_server
