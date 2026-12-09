@@ -1626,6 +1626,15 @@ class GameAppTests(unittest.TestCase):
         self.assertIn("game", items[0]["relevance_reason"])
         self.assertNotEqual(report["facts"]["ios_max_ratings"], 37728)
 
+    def test_a_cafe_s_own_app_is_not_an_inventory_tool(self):
+        label = lambda name, phrase, text="Food & Drink": check.classify_relevance(name, text, phrase, phrase)[0]
+        self.assertEqual(label("La La Land Cafe", "cafe inventory"), "unrelated")
+        self.assertEqual(label("Stock Count: inventory", "cafe inventory"), "adjacent")
+        self.assertEqual(label("Inventory Tracker", "inventory management", "Business"), "adjacent")
+        self.assertEqual(label("Receipt Scanner", "receipt tracker", "Finance"), "adjacent")
+        self.assertEqual(label("재고 알리미", "재고 관리", "Business"), "adjacent")
+        self.assertEqual(label("네이버 카페", "카페 재고", "Social Networking"), "unrelated")
+
     def test_games_count_when_the_idea_is_a_game(self):
         with FakeProviders(itunes=self._itunes):
             report = check.build_report("cafe management game", ["cafe game"], lang="en", timeout=5)

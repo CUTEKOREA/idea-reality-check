@@ -925,11 +925,30 @@ def idea_terms(idea: str):
     return terms
 
 
+# Words that say what kind of software it is rather than what it handles: "menu planner"
+# is about menus, "재고 관리" about stock. The handled noun is the phrase's real head.
+FUNCTION_HEADS = KO_GENERIC_HEADS | set(
+    "app apps tool tools system software platform service management manager tracker tracking "
+    "planner scanner maker builder generator organizer log logger list assistant "
+    "정리 기록 앱 알림 도우미".split()
+)
+
+
+def _phrase_modifiers(phrase: str):
+    """(stems of the words before the head noun, the head) for a searched phrase.
+    "cafe inventory" -> ({"cafe"}, "inventory"); "inventory management" -> (set(), "inventory")."""
+    core = [token for token in _keyword_tokens(phrase) if token not in FUNCTION_HEADS]
+    if len(core) < 2:
+        return set(), core[0] if core else ""
+    return {_stem(token) for token in core[:-1]}, core[-1]
+
+
 def classify_relevance(name: str, text: str, phrase: str, idea: str):
     """Deterministic fit of one returned row: direct, adjacent, unrelated, unverified.
 
     direct     every word of the searched phrase appears in the row's name or text
-    adjacent   the row shares at least one other word of the idea
+    adjacent   the row shares at least one other word of the idea, and not only the
+               words that modify the phrase's head ("cafe" in "cafe inventory")
     unrelated  a false-friend phrase (SENSE_TRAPS), or no shared word at all
     unverified the description is in a script the rules cannot read
     Returns (label, reason).
@@ -951,6 +970,10 @@ def classify_relevance(name: str, text: str, phrase: str, idea: str):
     if phrase_stems and all(_stem_hit(stem, stems, norm) for stem in phrase_stems):
         return "direct", "names every word of the searched phrase"
     shared = [stem for stem in idea_stems + phrase_stems if _stem_hit(stem, stems, norm)]
+    modifiers, head = _phrase_modifiers(phrase)
+    if shared and set(shared) <= modifiers:
+        # "La La Land Cafe" for "cafe inventory": a cafe's own app, not an inventory tool.
+        return "unrelated", 'shares only "%s", which says who it is for, not "%s"' % (", ".join(sorted(set(shared))), head)
     if shared:
         return "adjacent", "shares: %s" % ", ".join(sorted(set(shared)))
     return "unrelated", "shares no word with the idea"
