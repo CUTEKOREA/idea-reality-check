@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.3 — 2026-12-09
 
 ### Fixed (scoring)
 - An app whose name ends in "game" is dropped as a game even when it matches the query exactly; "Game Plan Daily Planner" stays because "game" there modifies "plan".
