@@ -5,7 +5,8 @@
 Offline (default, deterministic, no network):
     python3 evals/run_evals.py
 checks keyword extraction (first phrase, required phrases, phrases glued
-across a gap or a mangled Korean particle) and developer-tool detection.
+across a gap or a mangled Korean particle), developer-tool detection, and the
+fit label (direct / adjacent / unrelated / unverified) of real returned rows.
 
 Live (hits the free APIs; ~3 GitHub searches per case):
     GITHUB_TOKEN=... python3 evals/run_evals.py --live
@@ -80,7 +81,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     with open(os.path.join(HERE, "cases.json"), encoding="utf-8") as handle:
-        cases = json.load(handle)["cases"]
+        data = json.load(handle)
+    cases = data["cases"]
+    relevance = data.get("relevance_cases", [])
     if args.only:
         wanted = set(args.only.split(","))
         cases = [case for case in cases if case["id"] in wanted]
@@ -103,7 +106,21 @@ def main(argv=None):
         for failure in failures:
             print("     - " + failure)
     print("\n%d/%d cases passed%s" % (len(cases) - failed, len(cases), " (live)" if args.live else " (offline)"))
-    return 1 if failed else 0
+
+    wrong = relevance_failures(relevance if not args.only else [])
+    for line in wrong:
+        print("FAIL relevance " + line)
+    print("%d/%d relevance rows judged as expected" % (len(relevance if not args.only else []) - len(wrong), len(relevance if not args.only else [])))
+    return 1 if failed or wrong else 0
+
+
+def relevance_failures(rows):
+    failures = []
+    for row in rows:
+        label, reason = check.classify_relevance(row["name"], row["text"], row["query"], row["idea"])
+        if label != row["expect"]:
+            failures.append("%r for %r: %s (%s), expected %s" % (row["name"], row["query"], label, reason, row["expect"]))
+    return failures
 
 
 if __name__ == "__main__":

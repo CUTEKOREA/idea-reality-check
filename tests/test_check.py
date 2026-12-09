@@ -162,6 +162,15 @@ class FakeProviders:
         return self.stack.__exit__(*exc)
 
 
+_REAL_BUILD_REPORT = check.build_report
+
+
+def fake_report(idea, keywords):
+    """A real report built from the fake providers (unaffected by patches of build_report)."""
+    with FakeProviders():
+        return _REAL_BUILD_REPORT(idea, keywords, lang="en", timeout=5)
+
+
 # ---------------------------------------------------------------------------
 # Text and keyword handling
 # ---------------------------------------------------------------------------
@@ -234,6 +243,9 @@ def bare_facts(**overrides):
         "ios_max_ratings": None,
         "ios_paid_apps": None,
         "ios_rated_apps": None,
+        "ios_relevant_apps": None,
+        "ios_established_apps": None,
+        "github_established": None,
         "npm_total": None,
         "package_names": [],
         "_ok_sources": [],
@@ -259,6 +271,9 @@ class ScoringTests(unittest.TestCase):
                 hn_total=1,
                 hn_max_engagement=0,
                 ios_app_count=1,
+                ios_relevant_apps=1,
+                ios_established_apps=0,
+                github_established=0,
                 ios_max_ratings=2,
                 ios_paid_apps=0,
                 _ok_sources=["github"],
@@ -279,6 +294,9 @@ class ScoringTests(unittest.TestCase):
                 hn_total=5000,
                 hn_max_engagement=2000,
                 ios_app_count=20,
+                ios_relevant_apps=12,
+                ios_established_apps=6,
+                github_established=4,
                 ios_max_ratings=900000,
                 ios_paid_apps=4,
                 _ok_sources=["github", "hackernews", "appstore"],
@@ -325,6 +343,60 @@ class ScoringTests(unittest.TestCase):
             )
         )
         self.assertEqual(verdict["duplicate_likelihood"], "high")
+
+    def test_zero_paid_apps_is_unmeasurable_not_zero(self):
+        facts = bare_facts(github_top_stars=100, github_recent_ratio=0.5, ios_max_ratings=500, ios_paid_apps=0, _ok_sources=["github", "appstore"], _evidence_items=10)
+        verdict = check.score_facts(facts)
+        money = verdict["components"]["reality"][-1]
+        self.assertIsNone(money["value"])
+        self.assertEqual(money["status"], "unmeasurable")
+        self.assertNotIn("Monetization evidence", verdict["components_used"]["reality"])
+        self.assertLess(verdict["coverage"]["reality"], 1.0)
+        facts["ios_paid_apps"] = 2
+        paid = check.score_facts(facts)["components"]["reality"][-1]
+        self.assertEqual(paid["value"], 1.0)
+
+    def test_low_coverage_caps_confidence(self):
+        self.assertEqual(check.confidence_for(3, 20, coverage=0.6), "medium")
+        self.assertEqual(check.confidence_for(3, 20, coverage=0.8), "high")
+
+    def test_unmeasurable_monetization_is_explained_in_both_languages(self):
+        for lang, phrase in (("en", "not measurable"), ("ko", "측정 불가")):
+            with FakeProviders():
+                report = check.build_report("AI receipt tracker", ["receipt tracker"], lang=lang, timeout=5)
+            self.assertIn(phrase, check.render_markdown(report))
+
+    def test_no_raw_number_feeds_both_scores(self):
+        verdict = check.score_facts(bare_facts(github_total=10, github_top_stars=10, github_established=0, github_recent_ratio=0.5, ios_relevant_apps=3, ios_established_apps=1, ios_max_ratings=5000, _ok_sources=["github", "appstore"], _evidence_items=8))
+        sat_bases = {component["basis_key"] for component in verdict["components"]["saturation"]}
+        real_bases = {component["basis_key"] for component in verdict["components"]["reality"]}
+        self.assertEqual(sat_bases & real_bases, set())
+
+    def test_established_players_and_archived_repos(self):
+        items = [
+            github_item("a/receipt-tracker", stars=500),
+            github_item("b/receipt-tracker", stars=900),
+            github_item("c/receipt-tracker", stars=20),
+        ]
+        items[1]["archived"] = True
+        apps = [ios_item("Receipt Tracker A", ratings=5000), ios_item("Receipt Tracker B", ratings=10)]
+        for item in items + apps:
+            item["relevance"] = "direct"
+        facts = check.build_facts("receipt tracker", [ok_query("github", "receipt tracker", 3, items)], [], [ok_query("itunes", "receipt tracker", 2, apps)], [], [], now=NOW)
+        self.assertEqual(facts["github_established"], 1)
+        self.assertEqual(facts["ios_relevant_apps"], 2)
+        self.assertEqual(facts["ios_established_apps"], 1)
+
+    def test_github_search_leaves_out_archived_repos(self):
+        captured = {}
+
+        def fake_get(url, **kwargs):
+            captured["url"] = url
+            return {"total_count": 0, "items": []}
+
+        with mock.patch.object(check, "http_get_json", fake_get):
+            check.github_query("receipt tracker")
+        self.assertIn("archived%3Afalse", captured["url"])
 
     def test_tier_thresholds(self):
         self.assertEqual(check.tier_for(None), "UNKNOWN")
@@ -598,6 +670,332 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(report["input"]["dev_mode"])
         self.assertTrue(report["sources"]["package_names"])
         self.assertTrue(any("Package name already taken" in warning for warning in report["warnings"]))
+
+
+class RelevanceTests(unittest.TestCase):
+    IDEA = "AI receipt tracker for freelancers"
+
+    def test_read_receipt_is_a_false_friend(self):
+        label, reason = check.classify_relevance(
+            "read-receipt-tracker", "轻量级消息已读追踪服务，供 WeKit 等第三方微信模块对接", "receipt tracker", self.IDEA
+        )
+        self.assertEqual(label, "unrelated")
+        self.assertIn("read receipt", reason)
+
+    def test_trap_does_not_fire_when_the_idea_uses_the_phrase(self):
+        label, _ = check.classify_relevance("read-receipt-tracker", "Track read receipts in chat", "read receipt", "read receipt tracker for chat")
+        self.assertEqual(label, "direct")
+
+    def test_foreign_script_description_is_unverified(self):
+        label, _ = check.classify_relevance("japan-receipt-tracker-stack", "用 AI 辨識日文收據的旅行記帳工具", "receipt tracker", self.IDEA)
+        self.assertEqual(label, "unverified")
+
+    def test_phrase_words_in_description_are_direct(self):
+        label, _ = check.classify_relevance("PersonalAccountant", "centralizes receipt tracking by forwarding emails", "receipt tracker", self.IDEA)
+        self.assertEqual(label, "direct")
+
+    def test_shared_idea_word_is_adjacent(self):
+        label, reason = check.classify_relevance("Freelance invoices", "Invoices for freelancers", "receipt tracker", self.IDEA)
+        self.assertEqual(label, "adjacent")
+        self.assertIn("freelanc", reason)
+
+    def test_no_shared_word_is_unrelated(self):
+        label, _ = check.classify_relevance("Intuit QuickBooks for Business", "Business", "receipt tracker", self.IDEA)
+        self.assertEqual(label, "unrelated")
+
+    def test_korean_words_match_inside_inflected_text(self):
+        label, _ = check.classify_relevance("우리집 식단관리", "식단을 관리하는 앱", "식단 관리", "부부 식단 관리 앱")
+        self.assertEqual(label, "direct")
+
+    def test_unrelated_rows_leave_the_score_but_stay_in_json(self):
+        def github(keyword, *args, **kwargs):
+            items = [
+                github_item("x/read-receipt-tracker", stars=5000, description="WeChat read receipt tracker"),
+                github_item("y/receipt-tracker", stars=12, description="Receipt tracker for freelancers"),
+            ]
+            return ok_query("github", keyword, 40, items)
+
+        with FakeProviders(github=github):
+            report = check.build_report(self.IDEA, ["receipt tracker"], lang="en", timeout=5)
+        facts = report["facts"]
+        self.assertEqual(facts["github_top_stars"], 12)
+        self.assertEqual(facts["github_excluded_unrelated"], 1)
+        raw = report["sources"]["github"]["queries"][0]["items"]
+        self.assertEqual([item["relevance"] for item in raw], ["unrelated", "direct"])
+        markdown = check.render_markdown(report)
+        key = markdown.split("**Key evidence**")[1].split("**Saturation")[0]
+        self.assertIn("y/receipt-tracker", key)
+        self.assertNotIn("read-receipt", key)
+        self.assertIn('"Receipt tracker for freelancers"', key)
+        self.assertIn("1 of 2 returned rows judged unrelated", markdown)
+
+    def test_unrelated_hn_story_gets_no_engagement_score(self):
+        def hn(keyword, *args, **kwargs):
+            return ok_query("hackernews", keyword, 2, [hn_item("Show HN: a chess engine in Rust", 900, 300), hn_item("Receipt tracker for freelancers", 3, 1)])
+
+        with FakeProviders(hn=hn):
+            report = check.build_report(self.IDEA, ["receipt tracker"], lang="en", timeout=5)
+        self.assertEqual(report["facts"]["hn_max_engagement"], 4)
+
+
+class ProgressDeadlineTests(unittest.TestCase):
+    def test_progress_goes_to_stderr_and_json_stdout_stays_clean(self):
+        out, err = io.StringIO(), io.StringIO()
+        with FakeProviders(), redirect_stdout(out), redirect_stderr(err):
+            code = check.main(["AI receipt tracker", "--json", "--timeout", "5"])
+        self.assertEqual(code, 0)
+        json.loads(out.getvalue())
+        self.assertIn('GitHub "receipt tracker": ok', err.getvalue())
+        self.assertIn("App Store", err.getvalue())
+
+    def test_deadline_returns_a_partial_report(self):
+        clock = iter([0.0] + [0.0] * 4 + [100.0] * 200)
+        with FakeProviders(), mock.patch.object(check.time, "monotonic", lambda: next(clock)):
+            report = check.build_report("AI receipt tracker", ["receipt tracker", "receipt"], lang="en", timeout=5, deadline=10)
+        statuses = [query["status"] for query in report["sources"]["hackernews"]["queries"]]
+        self.assertIn("deadline", statuses)
+        self.assertTrue(report["input"]["partial"])
+        self.assertTrue(report["warnings"][0].startswith("Partial result"))
+        self.assertIn("github", report["verdict"]["sources_ok"])
+
+    def test_bad_deadline_exit_two(self):
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(check.main(["x y", "--deadline", "0"]), 2)
+
+
+class RateLimitAndCacheTests(unittest.TestCase):
+    def test_reset_header_becomes_wait_seconds(self):
+        reset = str(int(check.time.time()) + 30)
+        error = http_error(403, b'{"message":"API rate limit exceeded"}', {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": reset})
+        with mock.patch.object(check.urllib.request, "urlopen", side_effect=error):
+            with self.assertRaises(check.FetchError) as caught:
+                check.http_get_json("https://api.github.com/search/repositories?q=x")
+        self.assertEqual(caught.exception.kind, "rate_limited")
+        self.assertTrue(25 <= caught.exception.wait_seconds <= 31)
+
+    def test_github_backs_off_once_then_retries(self):
+        calls = []
+
+        def github(keyword, *args, **kwargs):
+            calls.append(keyword)
+            if len(calls) == 1:
+                query = failed_query("rate_limited", "github", keyword, "HTTP 403 rate limited")
+                query["retry_wait"] = 12
+                return query
+            return fake_github(keyword)
+
+        sleeps = []
+        with FakeProviders(github=github), mock.patch.object(check.time, "sleep", sleeps.append):
+            report = check.build_report("AI receipt tracker", ["receipt tracker", "receipt"], lang="en", timeout=5)
+        self.assertEqual(sleeps, [13])
+        self.assertEqual(calls, ["receipt tracker", "receipt tracker", "receipt"])
+        self.assertEqual(report["sources"]["github"]["status"], "ok")
+
+    def test_rate_limit_wait_goes_through_the_sleep_hook(self):
+        # The MCP server passes a sleep that a cancellation interrupts by raising.
+        def github(keyword, *args, **kwargs):
+            query = failed_query("rate_limited", "github", keyword, "HTTP 403 rate limited")
+            query["retry_wait"] = 12
+            return query
+
+        class Interrupted(Exception):
+            pass
+
+        def sleep(seconds):
+            raise Interrupted(seconds)
+
+        with FakeProviders(github=github), mock.patch.object(check.time, "sleep", side_effect=AssertionError):
+            with self.assertRaises(Interrupted) as caught:
+                check.build_report("AI receipt tracker", ["receipt tracker"], lang="en", timeout=5, sleep=sleep)
+        self.assertEqual(caught.exception.args, (13,))
+
+    def test_github_does_not_wait_longer_than_the_cap_or_twice(self):
+        def github(keyword, *args, **kwargs):
+            query = failed_query("rate_limited", "github", keyword, "HTTP 403 rate limited")
+            query["retry_wait"] = 600
+            return query
+
+        sleeps = []
+        with FakeProviders(github=github), mock.patch.object(check.time, "sleep", sleeps.append):
+            report = check.build_report("AI receipt tracker", ["receipt tracker", "receipt"], lang="en", timeout=5)
+        self.assertEqual(sleeps, [])
+        self.assertIn("not sent", report["sources"]["github"]["queries"][1]["error"])
+
+    def test_cache_serves_a_second_identical_request(self):
+        import tempfile
+
+        payload = {"total_count": 1, "items": []}
+        response = mock.MagicMock()
+        response.__enter__.return_value = response
+        response.read.return_value = json.dumps(payload).encode("utf-8")
+        response.headers.get_content_charset.return_value = "utf-8"
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(check.CACHE, {"dir": folder, "hits": 0}):
+            with mock.patch.object(check.urllib.request, "urlopen", return_value=response) as opened:
+                self.assertEqual(check.http_get_json("https://example.test/a"), payload)
+                self.assertEqual(check.http_get_json("https://example.test/a"), payload)
+            self.assertEqual(opened.call_count, 1)
+            self.assertEqual(check.CACHE["hits"], 1)
+
+    def test_cache_is_off_by_default(self):
+        self.assertIsNone(check.CACHE["dir"])
+
+
+class ReportLinkTests(unittest.TestCase):
+    def test_providers_record_a_human_search_url(self):
+        with mock.patch.object(check, "http_get_json", lambda url, **kw: {"total_count": 0, "items": [], "hits": [], "nbHits": 0, "results": [], "resultCount": 0, "objects": [], "total": 0}):
+            gh = check.github_query("receipt tracker")
+            hn = check.hn_query("receipt tracker")
+            npm = check.npm_search("receipt tracker")
+        self.assertTrue(gh["search_url"].startswith("https://github.com/search?"))
+        self.assertIn("type=repositories", gh["search_url"])
+        self.assertTrue(hn["search_url"].startswith("https://hn.algolia.com/?"))
+        self.assertTrue(npm["search_url"].startswith("https://www.npmjs.com/search?"))
+
+    def test_pretty_ends_with_next_step_and_agent_hint(self):
+        for lang, step, hint in (("en", "**Next step:**", "fills sections 4 and 5"), ("ko", "**다음 한 걸음:**", "4·5절")):
+            with FakeProviders():
+                report = check.build_report("AI receipt tracker", ["receipt tracker"], lang=lang, timeout=5)
+            tail = check.render_markdown(report).rstrip().splitlines()[-3:]
+            self.assertTrue(tail[0].startswith(step), tail)
+            self.assertIn(hint, tail[-1])
+
+    def test_every_tier_has_a_next_step(self):
+        for lang in ("en", "ko"):
+            for tier in ("BLUE OCEAN", "FILLING UP", "CROWDED", "RED OCEAN", "UNKNOWN"):
+                self.assertTrue(check.STRINGS[lang]["next"][tier])
+
+
+class FakeResponse:
+    def __init__(self, payload):
+        self.body = json.dumps(payload).encode("utf-8")
+        self.headers = Message()
+        self.headers["Content-Type"] = "application/json; charset=utf-8"
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, size=-1):
+        return self.body
+
+
+def routed_urlopen(routes):
+    """urlopen stand-in: the first route whose host appears in the URL answers."""
+
+    def opener(request, timeout=None):
+        url = request.full_url
+        for host, answer in routes.items():
+            if host in url:
+                if isinstance(answer, Exception):
+                    raise answer
+                return FakeResponse(answer)
+        raise AssertionError("unexpected URL " + url)
+
+    return opener
+
+
+GITHUB_RECEIPT = {
+    "total_count": 901,
+    "incomplete_results": False,
+    "items": [
+        {"full_name": "g/read-receipt-tracker", "html_url": "https://github.com/g/read-receipt-tracker", "stargazers_count": 157, "forks_count": 1, "pushed_at": "2026-11-13T00:00:00Z", "description": "WeChat read receipt tracker service", "archived": False},
+        {"full_name": "a/receiptstracker", "html_url": "https://github.com/a/receiptstracker", "stargazers_count": 13, "forks_count": 0, "pushed_at": "2012-07-27T00:00:00Z", "description": "A receipt tracking application", "archived": False},
+    ],
+}
+HN_RECEIPT = {"nbHits": 2, "exhaustiveNbHits": True, "hits": [
+    {"objectID": "1", "title": "Receipt tracker for freelancers", "points": 5, "num_comments": 2, "created_at": "2026-05-12T00:00:00Z"},
+    {"objectID": "2", "title": "Show HN: My chess engine", "points": 400, "num_comments": 90, "created_at": "2026-05-12T00:00:00Z"},
+]}
+ITUNES_RECEIPT = {"resultCount": 2, "results": [
+    {"trackName": "Receipt Tracker Pro", "averageUserRating": 4.5, "userRatingCount": 2500, "price": 0.0, "formattedPrice": "Free", "trackViewUrl": "https://apps.apple.com/app/id1", "primaryGenreName": "Finance", "description": "Scan receipts."},
+    {"trackName": "Chess Clock", "averageUserRating": 4.0, "userRatingCount": 90000, "price": 1.99, "formattedPrice": "$1.99", "trackViewUrl": "https://apps.apple.com/app/id2", "primaryGenreName": "Games", "description": "A clock."},
+]}
+
+
+class MockedNetworkTests(unittest.TestCase):
+    """The whole pipeline, from urlopen up, with canned answers and no network."""
+
+    def _run(self, routes, keywords=("receipt tracker",)):
+        with mock.patch.object(check.urllib.request, "urlopen", routed_urlopen(routes)), mock.patch.object(check.time, "sleep", lambda s: None):
+            return check.build_report("AI receipt tracker for freelancers", list(keywords), lang="en", timeout=5)
+
+    def test_unrelated_rows_never_reach_a_score(self):
+        report = self._run({"api.github.com": GITHUB_RECEIPT, "hn.algolia.com": HN_RECEIPT, "itunes.apple.com": ITUNES_RECEIPT})
+        facts = report["facts"]
+        self.assertEqual(facts["github_top_stars"], 13)
+        self.assertEqual(facts["hn_max_engagement"], 7)
+        self.assertEqual(facts["ios_max_ratings"], 2500)
+        self.assertEqual(facts["ios_paid_apps"], 0)  # the paid chess app is unrelated
+        self.assertIsNone(report["verdict"]["components"]["reality"][-1]["value"])
+        self.assertEqual(len(report["sources"]["appstore"]["queries"][0]["items"]), 2)
+
+    def test_api_failures_give_a_partial_report(self):
+        rate = http_error(403, b'{"message":"API rate limit exceeded"}', {"X-RateLimit-Remaining": "0"})
+        report = self._run({"api.github.com": rate, "hn.algolia.com": socket.timeout(), "itunes.apple.com": ITUNES_RECEIPT})
+        self.assertEqual(report["verdict"]["sources_ok"], ["appstore"])
+        self.assertEqual(set(report["verdict"]["sources_failed"]), {"github", "hackernews"})
+        self.assertIsNotNone(report["verdict"]["saturation_score"])
+        self.assertEqual(report["verdict"]["confidence"], "low")
+        self.assertIn("rate_limited", " ".join(report["warnings"]))
+
+    def test_everything_down_is_unknown(self):
+        down = urllib.error.URLError("no route")
+        report = self._run({"api.github.com": down, "hn.algolia.com": down, "itunes.apple.com": down})
+        self.assertEqual(report["verdict"]["saturation_tier"], "UNKNOWN")
+        self.assertIn("Nothing here is a verdict yet", check.render_markdown(report))
+
+
+class BoundaryScoreTests(unittest.TestCase):
+    """Facts that land exactly on a tier edge, found by searching small integer inputs."""
+
+    def _score(self, hn, related, established):
+        facts = bare_facts(hn_total=hn, ios_relevant_apps=related, ios_established_apps=established, _ok_sources=["appstore"], _evidence_items=10)
+        verdict = check.score_facts(facts)
+        return verdict["saturation_score"], verdict["saturation_tier"]
+
+    def test_75_is_red_and_74_9_is_crowded(self):
+        self.assertEqual(self._score(0, 9, 5), (75.0, "RED OCEAN"))
+        self.assertEqual(self._score(50, 3, 5), (74.9, "CROWDED"))
+
+    def test_55_and_30_edges(self):
+        self.assertEqual(self._score(39, 0, 4), (55.0, "CROWDED"))
+        self.assertEqual(self._score(38, 0, 4), (54.9, "FILLING UP"))
+        self.assertEqual(self._score(39, 1, 1), (30.0, "FILLING UP"))
+        self.assertEqual(self._score(38, 1, 1), (29.9, "BLUE OCEAN"))
+
+
+class ScopeTests(unittest.TestCase):
+    def test_modifier_left_out_of_the_search_puts_the_niche_on_hold(self):
+        def github(keyword, *args, **kwargs):
+            return ok_query("github", keyword, 30, [github_item("a/menu-planner", description="Weekly menu planner")])
+
+        with FakeProviders(github=github):
+            report = check.build_report("menu planner for couples", ["menu planner"], lang="en", timeout=5)
+        scope = report["scope"]
+        self.assertEqual(scope["judged"], "menu planner")
+        self.assertEqual(scope["left_out"], ["couples"])
+        self.assertTrue(scope["niche_on_hold"])
+        markdown = check.render_markdown(report)
+        self.assertIn('Judged scope: "menu planner"', markdown)
+        self.assertIn("niche call is on hold", markdown)
+
+    def test_niche_rows_are_counted_when_rows_mention_the_modifier(self):
+        def github(keyword, *args, **kwargs):
+            return ok_query("github", keyword, 30, [github_item("a/menu-planner", description="Menu planner for couples")])
+
+        with FakeProviders(github=github):
+            report = check.build_report("menu planner for couples", ["menu planner"], lang="ko", timeout=5)
+        self.assertFalse(report["scope"]["niche_on_hold"])
+        self.assertEqual(report["scope"]["niche_rows"], 1)
+        self.assertIn("실제로 판정한 범위", check.render_markdown(report))
+
+    def test_keywords_only_run_has_no_scope_line(self):
+        with FakeProviders():
+            report = check.build_report("receipt tracker, receipt", ["receipt tracker", "receipt"], lang="en", timeout=5)
+        self.assertEqual(report["scope"]["left_out"], [])
+        self.assertNotIn("Judged scope", check.render_markdown(report))
 
 
 # ---------------------------------------------------------------------------
@@ -964,6 +1362,411 @@ class EvalCasesTests(unittest.TestCase):
         self.assertEqual(code, 0, output.getvalue())
 
 
+class McpServerTests(unittest.TestCase):
+    """A real subprocess speaking newline-delimited JSON-RPC over stdio; urlopen is faked inside it."""
+
+    def _session(self, messages, extra_env=None):
+        import subprocess
+
+        env = dict(os.environ)
+        env.update(extra_env or {})
+        env["PYTHONPATH"] = os.pathsep.join([os.path.join(ROOT, "tests"), os.path.join(ROOT, "scripts")])
+        env.pop("GITHUB_TOKEN", None)
+        code = "import mcp_fake_network, mcp_server, sys; sys.exit(mcp_server.serve())"
+        stdin = "".join(json.dumps(m) + "\n" if not isinstance(m, str) else m + "\n" for m in messages)
+        done = subprocess.run(
+            [sys.executable, "-c", code], input=stdin.encode("utf-8"), capture_output=True, env=env, timeout=60
+        )
+        self.assertEqual(done.returncode, 0, done.stderr.decode("utf-8", "replace"))
+        lines = done.stdout.decode("utf-8").splitlines()
+
+        def strict(constant):
+            raise ValueError("non-JSON constant %s" % constant)
+
+        return [json.loads(line, parse_constant=strict) for line in lines], done.stderr.decode("utf-8")
+
+    def _call(self, request_id, arguments, meta=None):
+        params = {"name": "check_idea", "arguments": arguments}
+        if meta:
+            params["_meta"] = meta
+        return {"jsonrpc": "2.0", "id": request_id, "method": "tools/call", "params": params}
+
+    def _by_id(self, replies):
+        return {reply["id"]: reply for reply in replies if isinstance(reply, dict) and "id" in reply}
+
+    def test_initialize_list_call_round_trip(self):
+        replies, stderr = self._session([
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "check_idea", "arguments": {"idea": "menu planner for couples", "keywords": ["menu planner"]}}},
+        ])
+        self.assertEqual([reply["id"] for reply in replies], [1, 2, 3])  # no reply to the notification
+        init = replies[0]["result"]
+        self.assertEqual(init["protocolVersion"], "2025-06-18")
+        self.assertEqual(init["serverInfo"]["version"], check.__version__)
+        self.assertIn("tools", init["capabilities"])
+        tools = replies[1]["result"]["tools"]
+        self.assertEqual([tool["name"] for tool in tools], ["check_idea"])
+        result = replies[2]["result"]
+        self.assertFalse(result["isError"])
+        report = result["structuredContent"]
+        self.assertEqual(report["tool"], "idea-reality-check")
+        self.assertEqual(report["baseline"]["keyword"], "menu planner")
+        self.assertEqual(report["facts"]["github_top_stars"], 340)
+        self.assertIn("Verdict", result["content"][0]["text"])
+        self.assertIn('GitHub "menu planner": ok', stderr)
+
+    def test_protocol_errors_and_version_fallback(self):
+        replies, _ = self._session([
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "1999-01-01"}},
+            "{not json",
+            {"jsonrpc": "2.0", "id": 2, "method": "resources/list"},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "nope", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "check_idea", "arguments": {"limit": 99, "idea": "menu planner"}}},
+            {"jsonrpc": "2.0", "id": 5, "method": "ping"},
+        ])
+        self.assertEqual(replies[0]["result"]["protocolVersion"], "2025-11-25")
+        self.assertEqual(replies[1]["error"]["code"], -32700)
+        self.assertEqual(replies[2]["error"]["code"], -32601)
+        self.assertEqual(replies[3]["error"]["code"], -32602)
+        self.assertTrue(replies[4]["result"]["isError"])
+        self.assertIn("limit must be between 1 and 20", replies[4]["result"]["content"][0]["text"])
+        self.assertNotIn("--", replies[4]["result"]["content"][0]["text"])
+        self.assertEqual(replies[5]["result"], {})
+
+
+    def test_summary_is_default_and_full_has_every_row(self):
+        replies, _ = self._session([
+            self._call(1, {"idea": "menu planner for couples", "keywords": ["menu planner"]}),
+            self._call(2, {"idea": "menu planner for couples", "keywords": ["menu planner"], "detail": "full"}),
+        ])
+        by_id = self._by_id(replies)
+        summary = by_id[1]["result"]["structuredContent"]
+        full = by_id[2]["result"]["structuredContent"]
+        self.assertEqual(summary["detail"], "summary")
+        self.assertEqual(sorted(summary), sorted(set(full) | {"detail"}))  # same top-level keys as full
+        self.assertEqual(summary["verdict"], full["verdict"])
+        self.assertLessEqual(max(len(q["items"]) for q in summary["sources"]["github"]["queries"]), 3)
+        self.assertIn("components", full)
+        self.assertIn("items", full["sources"]["github"]["queries"][0])
+        text = by_id[1]["result"]["content"][0]["text"]
+        self.assertIn("https://apps.apple.com/app/id9", text)  # App Store row is in the text fallback too
+        self.assertNotIn("--json", text)
+
+    def test_input_validation_never_leaks_internal_errors(self):
+        replies, _ = self._session([
+            '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"check_idea","arguments":{"idea":"menu planner","timeout":1e309}}}',
+            '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"check_idea","arguments":{"idea":"menu planner","timeout":NaN}}}',
+            self._call(3, {"idea": "menu planner", "keywords": ["menu planner"], "timeout": None, "limit": None}),
+            self._call(4, {"idea": "x" * 1001}),
+            self._call(5, {"idea": "menu planner", "max_keywords": 99}),
+            self._call(6, {"idea": ""}),
+        ])
+        by_id = self._by_id(replies)
+        for request_id in (1, 2, 4, 5, 6):
+            self.assertTrue(by_id[request_id]["result"]["isError"], by_id[request_id])
+        self.assertIn("finite", by_id[1]["result"]["content"][0]["text"])
+        self.assertFalse(by_id[3]["result"]["isError"])  # null means "use the default"
+        self.assertEqual(by_id[3]["result"]["structuredContent"]["input"]["timeout"], check.DEFAULT_TIMEOUT)
+
+    def test_envelope_errors_batches_and_initialize(self):
+        replies, _ = self._session([
+            "{}",
+            {"jsonrpc": "2.0", "id": None, "method": "ping"},
+            {"jsonrpc": "2.0", "id": True, "method": "ping"},
+            {"jsonrpc": "2.0", "id": 3, "method": "ping", "params": False},
+            {"jsonrpc": "2.0", "id": 4, "method": "initialize"},
+            {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "check_idea", "arguments": [1]}},
+            [{"jsonrpc": "2.0", "id": 6, "method": "ping"}, {"jsonrpc": "2.0", "id": 7, "method": "ping"}],
+            [{"jsonrpc": "2.0", "method": "notifications/initialized"}],
+            "[]",
+        ])
+        self.assertEqual([r["error"]["code"] for r in replies[:3]], [-32600, -32600, -32600])
+        self.assertEqual(replies[3]["error"]["code"], -32602)
+        self.assertEqual(replies[4]["error"]["code"], -32602)
+        self.assertEqual(replies[5]["error"]["code"], -32602)
+        self.assertEqual([r["id"] for r in replies[6]], [6, 7])  # batch answered as an array
+        self.assertEqual(replies[7]["error"]["code"], -32600)  # the notification-only batch got nothing; "[]" is an error
+        self.assertEqual(len(replies), 8)
+
+    def test_ping_and_cancel_are_handled_while_a_check_runs(self):
+        replies, _ = self._session([
+            self._call(1, {"idea": "menu planner", "keywords": ["menu planner"]}, {"progressToken": "p1"}),
+            {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+            self._call(3, {"idea": "menu planner", "keywords": ["menu planner"]}),
+            {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 3}},
+            {"jsonrpc": "2.0", "id": 4, "method": "ping"},
+        ], {"MCP_FAKE_DELAY": "0.3"})
+        ids = [r.get("id") for r in replies if "id" in r]
+        self.assertLess(ids.index(2), ids.index(1))  # ping did not wait for the running check
+        self.assertLess(ids.index(4), ids.index(1))
+        self.assertNotIn(3, ids)  # cancelled before it started: no response
+        progress = [r for r in replies if r.get("method") == "notifications/progress"]
+        self.assertTrue(progress)
+        self.assertEqual({p["params"]["progressToken"] for p in progress}, {"p1"})
+        self.assertEqual([p["params"]["progress"] for p in progress], sorted(p["params"]["progress"] for p in progress))
+
+    def test_korean_idea_defaults_to_korean_storefront(self):
+        replies, _ = self._session([self._call(1, {"idea": "프리랜서 경비 정리", "keywords": ["경비 정리"]})])
+        self.assertEqual(replies[0]["result"]["structuredContent"]["input"]["lang"], "ko")
+
+    def test_survives_a_non_utf8_locale(self):
+        replies, _ = self._session(
+            [self._call(1, {"idea": "프리랜서 경비 정리", "keywords": ["경비 정리"]}), {"jsonrpc": "2.0", "id": 2, "method": "ping"}],
+            {"PYTHONIOENCODING": "ascii", "PYTHONUTF8": "0"},
+        )
+        by_id = self._by_id(replies)
+        self.assertEqual(by_id[1]["result"]["structuredContent"]["input"]["idea"], "프리랜서 경비 정리")
+        self.assertEqual(by_id[2]["result"], {})
+
+
+class McpServerThreadTests(unittest.TestCase):
+    """The server in-process with a controllable build_report, so timing is synchronized, not slept."""
+
+    def setUp(self):
+        import threading
+        import mcp_server
+
+        self.mcp = mcp_server
+        self.threading = threading
+        self.out = []
+        self.written = threading.Condition()
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+        def write(payload):
+            with self.written:
+                self.out.append(payload)
+                self.written.notify_all()
+
+        def build_report(idea, keywords, progress=None, sleep=None, **kwargs):
+            self.started.set()
+            self.release.wait(5)
+            progress("GitHub \"%s\": ok" % keywords[0])  # a cancelled run stops here
+            return fake_report(idea, keywords)
+
+        patches = [
+            mock.patch.object(mcp_server, "_write", write),
+            mock.patch.object(mcp_server, "log", lambda message: None),
+            mock.patch.object(check, "build_report", build_report),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.server = mcp_server.Server()
+
+    def _send(self, message):
+        self.server.feed(json.dumps(message))
+
+    def _wait_for(self, predicate):
+        with self.written:
+            self.assertTrue(self.written.wait_for(lambda: predicate(self.out), 5), self.out)
+
+    def _ids(self):
+        ids = []
+        for payload in self.out:
+            for reply in payload if isinstance(payload, list) else [payload]:
+                if "id" in reply:
+                    ids.append(reply["id"])
+        return ids
+
+    def _call(self, request_id):
+        return {"jsonrpc": "2.0", "id": request_id, "method": "tools/call",
+                "params": {"name": "check_idea", "arguments": {"keywords": ["menu planner"]}}}
+
+    def test_cancel_reaches_a_running_check_and_ping_does_not_wait(self):
+        self._send(self._call(1))
+        self.assertTrue(self.started.wait(5))  # the check is running on the worker
+        self._send({"jsonrpc": "2.0", "id": 2, "method": "ping"})
+        self._wait_for(lambda out: any(r.get("id") == 2 for r in out if isinstance(r, dict)))
+        self._send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}})
+        self.release.set()
+        self.server.close()
+        self.assertEqual(self._ids(), [2])  # the running check was cancelled: no response
+
+    def test_a_leading_byte_order_mark_is_ignored(self):
+        self.server.feed("\ufeff" + json.dumps({"jsonrpc": "2.0", "id": 7, "method": "ping"}))
+        self.server.close()
+        self.assertEqual(self._ids(), [7])
+        self.assertNotIn("error", self.out[0])
+
+    def test_malformed_cancel_is_ignored(self):
+        self._send(self._call(1))
+        self.assertTrue(self.started.wait(5))
+        self._send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": True}})
+        self.release.set()
+        self.server.close()
+        self.assertEqual(self._ids(), [1])
+
+    def test_batch_with_a_check_runs_on_the_worker(self):
+        self._send(self._call(1))
+        self.assertTrue(self.started.wait(5))
+        self.server.feed(json.dumps([self._call(2), {"jsonrpc": "2.0", "id": 3, "method": "ping"}]))
+        self._send({"jsonrpc": "2.0", "id": 4, "method": "ping"})
+        self._wait_for(lambda out: any(isinstance(r, dict) and r.get("id") == 4 for r in out))
+        self.release.set()
+        self.server.close()
+        self.assertEqual(self._ids(), [4, 1, 2, 3])
+        self.assertIsInstance(self.out[-1], list)
+
+
+class GameAppTests(unittest.TestCase):
+    def _itunes(self, keyword, timeout=None, country="us", limit=20):
+        game = ios_item(name="Cafeland - Restaurant Cooking", ratings=37728)
+        game["genre"] = "Games"
+        tool = ios_item(name="Cafe Inventory Pro", ratings=4)
+        return ok_query("itunes", keyword, 2, [game, tool], country=country)
+
+    def test_games_do_not_count_for_an_app_idea(self):
+        with FakeProviders(itunes=self._itunes):
+            report = check.build_report("cafe inventory app", ["cafe inventory"], lang="en", timeout=5)
+        items = report["sources"]["appstore"]["queries"][0]["items"]
+        self.assertEqual([i["relevance"] for i in items][0], "unrelated")
+        self.assertIn("game", items[0]["relevance_reason"])
+        self.assertNotEqual(report["facts"]["ios_max_ratings"], 37728)
+
+    def test_a_cafe_s_own_app_is_not_an_inventory_tool(self):
+        label = lambda name, phrase, text="Food & Drink": check.classify_relevance(name, text, phrase, phrase)[0]
+        self.assertEqual(label("La La Land Cafe", "cafe inventory"), "unrelated")
+        self.assertEqual(label("Stock Count: inventory", "cafe inventory"), "adjacent")
+        self.assertEqual(label("Inventory Tracker", "inventory management", "Business"), "adjacent")
+        self.assertEqual(label("Receipt Scanner", "receipt tracker", "Finance"), "adjacent")
+        self.assertEqual(label("재고 알리미", "재고 관리", "Business"), "adjacent")
+        self.assertEqual(label("네이버 카페", "카페 재고", "Social Networking"), "unrelated")
+
+    def test_a_game_filed_under_another_genre_is_caught_by_its_name(self):
+        def itunes(keyword, timeout=None, country="us", limit=20):
+            game = ios_item(name="Super Panda Cafe- Cooking Game", ratings=204)
+            game["genre"] = "Education"
+            return ok_query("itunes", keyword, 1, [game], country=country)
+        with FakeProviders(itunes=itunes):
+            report = check.build_report("cafe inventory app", ["cafe inventory"], lang="en", timeout=5)
+        item = report["sources"]["appstore"]["queries"][0]["items"][0]
+        self.assertEqual(item["relevance"], "unrelated")
+        self.assertIn("in its name", item["relevance_reason"])
+
+    def test_games_count_when_the_idea_is_a_game(self):
+        with FakeProviders(itunes=self._itunes):
+            report = check.build_report("cafe management game", ["cafe game"], lang="en", timeout=5)
+        self.assertNotEqual(report["sources"]["appstore"]["queries"][0]["items"][0]["relevance"], "unrelated")
+
+
+class KoreanBaselineTests(unittest.TestCase):
+    """GitHub and HN barely index Korean, so the KR App Store decides; another phrase can dwarf the baseline."""
+
+    def _itunes(self, ratings_by_keyword):
+        def itunes(keyword, timeout=None, country="us", limit=20):
+            query = ok_query("itunes", keyword, 1, [ios_item(name="%s 앱" % keyword, ratings=ratings_by_keyword.get(keyword, 0))])
+            query["country"] = country
+            return query
+        return itunes
+
+    def test_a_much_stronger_phrase_is_named_and_caps_confidence(self):
+        with FakeProviders(itunes=self._itunes({"경비 정리": 334, "영수증 관리": 14245})):
+            report = check.build_report("경비 정리, 영수증 관리", ["경비 정리", "영수증 관리"], lang="ko", timeout=5)
+        self.assertEqual(report["baseline"]["keyword"], "경비 정리")  # explicit order is kept
+        self.assertEqual(report["verdict"]["confidence"], "low")
+        self.assertIn("영수증 관리", report["warnings"][0])
+        self.assertIn("14,245", report["warnings"][0])
+        self.assertEqual([q["keyword"] for q in report["sources"]["appstore"]["other_phrases"]], ["영수증 관리"])
+
+    def test_similar_phrases_raise_no_warning_but_confidence_stays_below_high(self):
+        with FakeProviders(itunes=self._itunes({"경비 정리": 3000, "영수증 관리": 5000})):
+            report = check.build_report("경비 정리, 영수증 관리", ["경비 정리", "영수증 관리"], lang="ko", timeout=5)
+        self.assertFalse(any("영수증 관리" in warning and "App Store" in warning for warning in report["warnings"]))
+        self.assertNotEqual(report["verdict"]["confidence"], "high")
+
+    def test_a_high_confidence_korean_call_is_capped(self):
+        for ratings, expected in (({"경비 정리": 3000, "영수증 관리": 5000}, "medium"), ({"경비 정리": 334, "영수증 관리": 14245}, "low")):
+            with FakeProviders(itunes=self._itunes(ratings)), mock.patch.object(check, "confidence_for", return_value="high"):
+                report = check.build_report("경비 정리, 영수증 관리", ["경비 정리", "영수증 관리"], lang="ko", timeout=5)
+            self.assertEqual(report["verdict"]["confidence"], expected, ratings)
+
+    def test_zero_and_unknown_baselines(self):
+        def query(keyword, ratings):
+            return {"status": "ok", "country": "kr", "keyword": keyword,
+                    "items": [{"ratings": n, "relevance": "direct"} for n in ratings]}
+        alternatives = [query("영수증 관리", [14245])]
+        self.assertEqual(check.stronger_app_phrase("경비 정리", [query("경비 정리", [])], alternatives)[1:], (14245, 0))
+        self.assertIsNone(check.stronger_app_phrase("경비 정리", [query("경비 정리", [None])], alternatives))
+        self.assertIsNone(check.stronger_app_phrase("경비 정리", [query("경비 정리", [5])], [query("영수증 관리", [None])]))
+
+    def test_a_failed_comparison_search_is_reported(self):
+        def itunes(keyword, timeout=None, country="us", limit=20):
+            if keyword == "영수증 관리":
+                return failed_query("rate_limited", "itunes", keyword, "HTTP 429")
+            return self._itunes({"경비 정리": 334})(keyword, timeout, country, limit)
+        with FakeProviders(itunes=itunes):
+            report = check.build_report("경비 정리, 영수증 관리", ["경비 정리", "영수증 관리"], lang="ko", timeout=5)
+        self.assertTrue(any("영수증 관리" in w and "rate_limited" in w for w in report["warnings"]), report["warnings"])
+
+    def test_phrases_that_modify_the_baseline_are_not_compared(self):
+        # "동네 카페" found Naver Cafe (715,204 ratings) and flagged a wrong category.
+        with FakeProviders(itunes=self._itunes({"재고 관리": 180, "동네 카페": 715204, "카페 재고": 50000})):
+            report = check.build_report("동네 카페 재고 관리 앱", ["재고 관리", "카페 재고", "동네 카페"], lang="ko", timeout=5)
+        self.assertEqual(report["sources"]["appstore"]["other_phrases"], [])
+        self.assertFalse(any("715,204" in w for w in report["warnings"]))
+
+    def test_english_ideas_do_not_search_other_phrases(self):
+        with FakeProviders():
+            report = check.build_report("receipt tracker", ["receipt tracker", "expense app"], lang="en", timeout=5)
+        self.assertEqual(report["sources"]["appstore"]["other_phrases"], [])
+
+
+class McpSummaryTests(unittest.TestCase):
+    def test_summary_keeps_the_row_behind_each_maximum(self):
+        import mcp_server
+
+        apps = [{"name": "app%d" % n, "url": "https://apps.apple.com/app/id%d" % n, "ratings": r, "relevance": "direct"}
+                for n, r in enumerate([1, 2, 3, 987654])]
+        report = fake_report("menu planner", ["menu planner"])
+        report["sources"]["appstore"]["queries"][0]["items"] = apps
+        summary = mcp_server.summarize(report)
+        urls = [item["url"] for item in summary["sources"]["appstore"]["queries"][0]["items"]]
+        self.assertIn("https://apps.apple.com/app/id3", urls)
+        self.assertIn("https://apps.apple.com/app/id3", mcp_server.summary_text(report))
+        self.assertIn("record", summary["manual_checks"][0])
+
+    def test_cache_hits_are_counted_per_check(self):
+        import mcp_server
+
+        plan = mcp_server.parse_arguments({"keywords": ["menu planner"]})
+        check.CACHE["hits"] = 3  # left over from an earlier check in the session
+        with FakeProviders():
+            result = mcp_server.run_check(plan, say=lambda message: None)
+        self.assertEqual(result["structuredContent"]["input"]["cache_hits"], 0)
+
+    def test_notes_name_mcp_arguments_not_cli_flags(self):
+        import mcp_server
+
+        def github(keyword, *args, **kwargs):
+            query = failed_query("rate_limited", "github", keyword, "HTTP 403 rate limited")
+            query["retry_wait"] = 600
+            return query
+
+        plan = mcp_server.parse_arguments({"idea": "receipt tracker for freelancers", "detail": "full"})
+        with FakeProviders(github=github):
+            result = mcp_server.run_check(plan, say=lambda message: None)
+        report = result["structuredContent"]
+        notes = report["warnings"] + report["limits"] + [report["input"]["dev_reason"], result["content"][0]["text"]]
+        self.assertTrue(any("GITHUB_TOKEN" in note for note in notes))  # the rate-limit advice is there
+        for note in notes:
+            self.assertNotRegex(note, r"--[a-z]", note)
+
+    def test_wording_leaves_user_text_and_urls_alone(self):
+        import mcp_server
+
+        self.assertEqual(mcp_server.mcp_wording("a--b https://x.test/a--b --limit"), "a--b https://x.test/a--b limit")
+
+    def test_huge_integers_are_input_errors(self):
+        import mcp_server
+
+        for value in (10 ** 400, 1e309, float("nan")):
+            with self.assertRaises(check.InputError):
+                mcp_server.parse_arguments({"idea": "menu planner", "timeout": value})
+
+
 # ---------------------------------------------------------------------------
 # Packaging guarantees
 # ---------------------------------------------------------------------------
@@ -973,26 +1776,29 @@ class CompatibilityTests(unittest.TestCase):
     def test_script_is_valid_python39_syntax(self):
         import ast
 
-        path = os.path.join(ROOT, "scripts", "check.py")
-        with open(path, encoding="utf-8") as handle:
-            source = handle.read()
-        ast.parse(source, filename=path, feature_version=(3, 9))
+        for name in ("check.py", "mcp_server.py"):
+            path = os.path.join(ROOT, "scripts", name)
+            with open(path, encoding="utf-8") as handle:
+                source = handle.read()
+            ast.parse(source, filename=path, feature_version=(3, 9))
 
-    def test_no_third_party_imports(self):
+    def test_no_third_party_imports(self):  # check.py and mcp_server.py
         import ast
 
-        path = os.path.join(ROOT, "scripts", "check.py")
-        with open(path, encoding="utf-8") as handle:
-            tree = ast.parse(handle.read())
         modules = set()
-        for node in ast.walk(tree):
+        nodes = []
+        for name in ("check.py", "mcp_server.py"):
+            with open(os.path.join(ROOT, "scripts", name), encoding="utf-8") as handle:
+                nodes.extend(ast.walk(ast.parse(handle.read())))
+        for node in nodes:
             if isinstance(node, ast.Import):
                 modules.update(alias.name.split(".")[0] for alias in node.names)
             elif isinstance(node, ast.ImportFrom) and node.module:
                 modules.add(node.module.split(".")[0])
         allowed = {
             "__future__", "argparse", "http", "json", "math", "os", "re", "socket", "sys",
-            "time", "unicodedata", "urllib", "datetime",
+            "time", "unicodedata", "urllib", "datetime", "hashlib", "check",
+            "atexit", "queue", "shutil", "tempfile", "threading",
         }
         self.assertEqual(modules - allowed, set())
 

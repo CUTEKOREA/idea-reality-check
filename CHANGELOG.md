@@ -1,7 +1,56 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 — unreleased
 
+Scores for the same idea differ from 1.1.0: rows judged unrelated no longer count, saturation and the reality signal no longer share inputs, and 0 paid apps no longer counts as zero monetization. Re-scoring the 1.1.0 sample data for "AI receipt tracker for freelancers" moves it from `RED OCEAN` (75.9, reality 52) to `CROWDED` (72.5, reality 59).
+
+### Added
+- **Fit label per row.** Every GitHub, Hacker News and App Store row is tagged `direct` / `adjacent` / `unrelated` / `unverified` by a fixed word-overlap rule (`classify_relevance`), with a reason. Unrelated rows stay in `--json` and the tables but leave every score and Key evidence. A short list of false friends (`read receipt`, `torrent tracker`, …) catches rows like the WeChat `read-receipt-tracker` that topped the 1.1.0 sample. Descriptions in a script the rules cannot read are `unverified` and still scored. App rows now carry the store description.
+- **Key evidence** quotes the first 80 characters of each row's description and its fit.
+- **Judged scope.** When the idea has words the scored search did not include ("couples" in "menu planner for couples"), the header names the scope actually judged and puts the niche call on hold unless a retrieved row mentions those words (`report.scope`).
+- **Progress on stderr** for every request, so `--json` on stdout stays parseable.
+- `--deadline S`: total time budget; requests that would start later are marked `deadline` and the report says it is partial (`input.partial`).
+- `--cache-dir DIR`: reuse successful answers younger than 15 minutes (off by default).
+- Each source links its real search page (`search_url`: GitHub, HN Algolia, npm; the iTunes API answer for the App Store).
+- `--pretty` ends with one next step per tier and a note that an agent with SKILL.md fills sections 4 and 5.
+- **MCP server** `scripts/mcp_server.py` (stdio, standard library only): tool `check_idea` returns the `--json` report as `structuredContent` plus the text summary. Setup for Claude Code, Cursor and Codex in the README.
+- `verdict.coverage`: share of each score's weight that was measured; confidence cannot be `high` below 75%.
+- `prepare_inputs()`: input handling shared by the CLI and the MCP server.
+- MCP `detail` argument: `summary` (default; top 3 relevant rows per query plus the row behind each quoted maximum of stars, ratings and points: 12 KB instead of 47 KB for "menu planner for couples") or `full` (identical to `--json`). Manual checks keep their `record` fields. The text fallback now lists the top App Store and Hacker News rows and no longer ends with CLI flags.
+- MCP server runs checks on a worker thread: `ping` and `notifications/cancelled` are answered during a run (cancel works while queued, between requests, and during the GitHub rate-limit wait), and `params._meta.progressToken` gets `notifications/progress`. Answers are cached for 15 minutes per session. JSON-RPC batches are accepted (MCP 2025-03-26).
+- MCP: a Korean idea or keyword defaults to `lang: ko`.
+
+### Fixed (scoring)
+- Korean baselines: the other Korean phrases are also searched on the KR App Store (`sources.appstore.other_phrases`). When one finds an established app (1,000+ ratings) with 10x the baseline's most-rated related app, a leading warning names it and confidence drops to low; otherwise a Korean baseline is capped at medium, since GitHub and Hacker News barely index Korean. Explicit `--keywords` order is never changed. Live: "경비 정리" 334 ratings vs "영수증 관리" 14,245. A baseline with no related app counts as 0; unknown rating counts are not compared; a failed comparison search gets its own warning. Phrases that sit before the baseline in the idea modify it and are not compared ("동네 카페" in "동네 카페 재고 관리 앱" used to flag Naver Cafe, 715,204 ratings).
+- App Store rows whose genre is Games are `unrelated` unless the idea or query mentions a game. An app with "game" in its name counts as a game too, whatever its genre ("Super Panda Cafe- Cooking Game"). "cafe inventory" went from CROWDED (65.4, confidence high, driven by Cafeland's 37,728 ratings) to FILLING UP (39.4, medium); 14 of 20 rows were games.
+- A row that shares only the words modifying the phrase's head is `unrelated`: "La La Land Cafe" for "cafe inventory" is a cafe's own app, not an inventory tool. Function words (app, tracker, planner, management, 관리, 정리 ...) are not heads, so "Receipt Scanner" still fits "receipt tracker". Live "cafe inventory": FILLING UP 45.4 to BLUE OCEAN 19.4; "menu planner", "receipt tracker" and the Korean checks unchanged.
+
+### Fixed (MCP server)
+- A non-UTF-8 locale (Windows pipes use the code page, e.g. cp949) crashed the server on the first Korean line; stdin and stdout are now UTF-8.
+- `timeout: 1e309` or `NaN` produced `Infinity`/`NaN` in the reply, which strict JSON parsers reject; non-finite numbers are input errors and replies are written with `allow_nan=False`.
+- `null` arguments raised an internal error (`-32603`); they now mean "use the default". Ideas over 1,000 characters and keywords over 120 are refused; `timeout` is capped at 60 s and `deadline` at 600 s.
+- MCP notes name arguments (`keywords`, `detail="full"`, `dev=true`), not CLI flags (only check.py's own flags are rewritten, so an idea like "a--b" and URLs keep their dashes); the iTunes cap warning says "20 apps per query" instead of "--limit".
+- MCP summary keeps `components` (same top-level keys as the full report).
+- The MCP server ignores a leading UTF-8 BOM (PowerShell pipes add one; Windows check).
+- `cache_hits` and the cache warning count only the current check, not the whole MCP session.
+- A `notifications/cancelled` whose `requestId` is not a string or integer is ignored (`true` used to cancel request `1`).
+- Envelope errors: `{}`, ids that are not a string or integer, non-object `params`, `initialize` without `protocolVersion`, and non-object `arguments` get JSON-RPC errors instead of silence or a tool result. Error texts name arguments (`limit`), not CLI flags (`--limit`).
+- The tool description promised 5-30 seconds; it now says up to about 2 minutes when a source times out or GitHub's rate limit needs a wait, and that `limit` applies to GitHub and npm rows.
+
+### Changed
+- **0 paid apps is not measurable**, not zero monetization: free apps with in-app subscriptions also report price 0. The monetization component is `null`, its weight moves to the other reality signals, and the limits section says so.
+- **No raw number feeds both scores.** Saturation counts players: GitHub breadth, repos with 100+ stars, HN volume, related apps (out of 10, replacing iTunes `resultCount` out of 8, which almost every phrase filled), and apps with 1,000+ ratings. Top-repo stars and the most-rated app's ratings feed only the reality signal.
+- **Archived repositories are left out** of GitHub searches (`archived:false`).
+- **GitHub rate limit**: a 403/429 now carries the wait from `Retry-After` or `X-RateLimit-Reset`; if it is at most 65 s (and inside `--deadline`) the run waits once and retries that query. The warning names `--cache-dir` as the recovery path.
+- Korean Key evidence reads naturally (`평가 14,245건`, `댓글 10개`).
+
+### Tests and evals
+- 152 unit tests (from 89): fit labels, scope, coverage, the full pipeline from a fake `urlopen` (unrelated rows, rate limit + timeout, everything down), scores that land exactly on 75.0/74.9, 55.0/54.9 and 30.0/29.9, backoff, cache, `--deadline`, and an MCP round trip with the server as a subprocess.
+- `evals/cases.json`: 22 ideas (from 14) and 10 `relevance_cases` checked offline. The 8 new ideas passed `--live` on 2026-12-08.
+
+### Docs
+- README and README.ko.md: no-install line first, one-line agent install with a sample prompt, BLUE / CROWDED / RED examples from real runs, release badge, one quick-start command with the rest folded, install paths for Claude Code, Codex (`.agents/skills`, `$idea-reality-check`) and Cursor (`.cursor/skills`, `/idea-reality-check`) checked against their official docs, and GitHub rate-limit recovery.
+- `examples/`: samples regenerated with 1.2.0 and a gallery of four more dated runs (English and Korean).
 - README banner and repository preview redrawn (`assets/banner.jpg`, art made with Grok Imagine). `assets/social-preview.png` removed.
 
 ## 1.1.0 — 2026-12-08

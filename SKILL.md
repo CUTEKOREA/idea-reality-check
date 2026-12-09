@@ -84,10 +84,13 @@ Read the JSON in this order:
 | Field | Why it matters |
 |---|---|
 | `baseline.keyword` | The query the scores are based on; quote it in your report |
+| `scope.left_out`, `scope.niche_on_hold` | Words of the idea the scored search did not include ("couples"). If `niche_on_hold` is true, say the verdict covers the general category and the niche is not judged yet |
 | `verdict.saturation_tier` | `BLUE OCEAN` / `FILLING UP` / `CROWDED` / `RED OCEAN` / `UNKNOWN` |
 | `verdict.saturation_score`, `verdict.reality_signal` | 0–100 each; `null` means no evidence |
 | `verdict.duplicate_likelihood`, `verdict.confidence` | `high`/`medium`/`low`/`unverified`, and how much weight the evidence carries |
 | `components.*` | Which signals produced the score — cite these instead of re-deriving |
+| `items[].relevance`, `items[].relevance_reason` | Fit of each row to the idea: `direct` / `adjacent` / `unrelated` / `unverified`. `unrelated` rows counted toward no score; never cite one as a competitor. `unverified` (description in another script) is scored; open it before naming it |
+| `verdict.coverage` | Share of score weight actually measured. Monetization is `null` (not measurable) when every app shows price 0, because subscriptions are invisible |
 | `sources.github.queries[].items[]` | Real repos with stars, `pushed_at`, URL |
 | `sources.hackernews.queries[].items[]` | Real stories with points, comments, URL |
 | `sources.appstore.queries[].items[]` | Real apps with ratings, rating counts, price, URL |
@@ -96,7 +99,9 @@ Read the JSON in this order:
 | `warnings` | Failures, rate limits, and caveats you must pass on |
 | `limits` | The caveats to repeat verbatim in kind |
 
-If GitHub is rate limited (it allows 10 unauthenticated searches/minute), the report still works on HN + App Store with renormalized weights and lower confidence. After the first rate-limited answer the CLI stops sending GitHub searches for that run, so a retry is not pushed further back. Wait 60 seconds and re-run if you need GitHub, or set `GITHUB_TOKEN`.
+If GitHub is rate limited (it allows 10 unauthenticated searches/minute), the CLI waits once for the reset GitHub announces (at most 65 s) and retries that query. If it is still limited, the report works on HN + App Store with renormalized weights and lower confidence, and no further GitHub searches are sent in that run. Re-run after a minute with `--cache-dir ~/.cache/idea-reality-check` so the answers that worked are reused, or set `GITHUB_TOKEN`.
+
+Progress lines go to stderr; keep stdout and stderr separate (do not use `2>&1`) when you parse `--json`. If you have a time budget, pass `--deadline 30`: requests that would start later are skipped and `input.partial` is true.
 
 Hacker News and GitHub both search the baseline as a quoted phrase. An unquoted Algolia count is an estimate that moved from 248 to 495 between two runs of the same query; quoted phrases usually come back exhaustive, but not always. If `count_is_approximate` is true on a query, quote that number as approximate.
 
@@ -185,7 +190,8 @@ _Method: free public APIs only; counts are search-index numbers, not revenue or 
 ```
 python3 <skill-dir>/scripts/check.py [IDEA] [--keywords "a,b"] [--lang en|ko|both]
                          [--pretty|--json] [--limit N] [--max-keywords N]
-                         [--timeout S] [--dev|--no-dev] [--version]
+                         [--timeout S] [--deadline S] [--cache-dir DIR]
+                         [--dev|--no-dev] [--version]
 ```
 
 - Exit `0` report produced · `2` bad input or flags · `3` no source answered.
@@ -196,7 +202,9 @@ python3 <skill-dir>/scripts/check.py [IDEA] [--keywords "a,b"] [--lang en|ko|bot
 
 | Symptom | Meaning | Do |
 |---|---|---|
-| `rate_limited` in warnings | GitHub 10/min exhausted | Wait 60s and re-run, or set `GITHUB_TOKEN`. Report that GitHub was partial. |
+| `rate_limited` in warnings | GitHub 10/min exhausted even after one wait | Wait 60s and re-run with `--cache-dir`, or set `GITHUB_TOKEN`. Report that GitHub was partial. |
+| `deadline` status on a query | `--deadline` ran out before it was sent | Say the report is partial; re-run without `--deadline` if time allows |
+| Top repo marked `unrelated` | A false friend ("read receipt" for "receipt tracker") | Do not cite it; the scores already exclude it |
 | `UNKNOWN` verdict, exit 3 | Nothing answered | Say the check could not run; retry with `--timeout 20`; never guess |
 | Korean idea, 1 repo | Korean phrases barely exist on GitHub | Re-run with English keywords via `--keywords` |
 | 0 repos, many apps | Consumer product | Normal — say GitHub does not index this kind of product |

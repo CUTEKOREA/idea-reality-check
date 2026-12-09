@@ -21,6 +21,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import http.client
 import json
 import math
@@ -35,7 +36,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 USER_AGENT = (
     "idea-reality-check/%s (+https://github.com/CUTEKOREA/idea-reality-check)" % __version__
@@ -47,6 +48,11 @@ ITUNES_ENDPOINT = "https://itunes.apple.com/search"
 NPM_SEARCH_ENDPOINT = "https://registry.npmjs.org/-/v1/search"
 NPM_PACKAGE_ENDPOINT = "https://registry.npmjs.org/%s"
 PYPI_ENDPOINT = "https://pypi.org/pypi/%s/json"
+
+# GitHub's search limit resets every minute; one wait up to this long is worth it.
+GITHUB_MAX_BACKOFF = 65.0
+# Optional on-disk response cache (--cache-dir). Off unless a directory is given.
+CACHE = {"dir": None, "ttl": 900, "hits": 0}
 
 DEFAULT_TIMEOUT = 10.0
 DEFAULT_LIMIT = 5
@@ -344,12 +350,14 @@ def slugify(text: str) -> str:
 class FetchError(Exception):
     """A retrieval failure the report must surface instead of hiding."""
 
-    def __init__(self, kind, message, http_status=None, retry_after=None):
+    def __init__(self, kind, message, http_status=None, retry_after=None, wait_seconds=None):
         Exception.__init__(self, message)
         self.kind = kind
         self.message = message
         self.http_status = http_status
         self.retry_after = retry_after
+        # Seconds until the API says a retry can succeed (Retry-After or rate-limit reset).
+        self.wait_seconds = wait_seconds
 
 
 def _now_iso() -> str:
@@ -377,8 +385,48 @@ def _detail_suffix(detail: str) -> str:
     return " - %s" % clip(detail, 160)
 
 
+def _cache_path(url: str):
+    if not CACHE["dir"]:
+        return None
+    return os.path.join(CACHE["dir"], hashlib.sha256(url.encode("utf-8")).hexdigest() + ".json")
+
+
+def _cache_read(url: str):
+    path = _cache_path(url)
+    try:
+        if path and time.time() - os.path.getmtime(path) <= CACHE["ttl"]:
+            with open(path, encoding="utf-8") as handle:
+                payload = json.load(handle)
+            CACHE["hits"] += 1
+            return payload
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _cache_write(url: str, payload):
+    path = _cache_path(url)
+    if not path:
+        return
+    try:
+        os.makedirs(CACHE["dir"], exist_ok=True)
+        temp = path + ".tmp"
+        with open(temp, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False)
+        os.replace(temp, path)
+    except OSError:
+        pass  # a cache that cannot be written must not fail the run
+
+
 def http_get_json(url: str, timeout: float = DEFAULT_TIMEOUT, headers=None, retries: int = 1):
-    """GET a URL and decode JSON, raising FetchError with a precise kind."""
+    """GET a URL and decode JSON, raising FetchError with a precise kind.
+
+    With CACHE["dir"] set, a successful answer younger than CACHE["ttl"]
+    seconds is served from disk instead of the network.
+    """
+    cached = _cache_read(url)
+    if cached is not None:
+        return cached
     request_headers = {"User-Agent": USER_AGENT, "Accept": "application/json, text/plain;q=0.5"}
     if headers:
         request_headers.update(headers)
@@ -392,9 +440,11 @@ def http_get_json(url: str, timeout: float = DEFAULT_TIMEOUT, headers=None, retr
                 charset = response.headers.get_content_charset() or "utf-8"
                 text = raw.decode(charset, "replace")
             try:
-                return json.loads(text)
+                payload = json.loads(text)
             except ValueError as exc:
                 raise FetchError("bad_response", "endpoint returned non-JSON content (%s)" % exc)
+            _cache_write(url, payload)
+            return payload
         except urllib.error.HTTPError as exc:
             status = exc.code
             retry_after = None
@@ -419,10 +469,12 @@ def http_get_json(url: str, timeout: float = DEFAULT_TIMEOUT, headers=None, retr
                     time.sleep(wait)
                     continue
                 hint = ""
+                reset = exc.headers.get("X-RateLimit-Reset") if exc.headers is not None else None
+                if wait is None and reset and reset.isdigit():
+                    wait = max(0.0, int(reset) - time.time())
                 if retry_after:
                     hint = " (retry after %ss)" % retry_after
                 elif remaining == "0" or secondary:
-                    reset = exc.headers.get("X-RateLimit-Reset") if exc.headers is not None else None
                     hint = " (rate limit exhausted; wait"
                     if reset and reset.isdigit():
                         hint += " until %s" % datetime.fromtimestamp(int(reset), timezone.utc).strftime("%H:%M:%SZ")
@@ -432,6 +484,7 @@ def http_get_json(url: str, timeout: float = DEFAULT_TIMEOUT, headers=None, retr
                     "HTTP %d rate limited%s%s" % (status, hint, _detail_suffix(detail)),
                     status,
                     retry_after,
+                    wait,
                 )
             if status == 403:
                 raise FetchError(
@@ -513,6 +566,8 @@ def _mark_failure(query, exc: FetchError):
     query["error"] = exc.message
     query["http_status"] = exc.http_status
     query["retrieved_at"] = _now_iso()
+    if exc.wait_seconds is not None:
+        query["retry_wait"] = round(exc.wait_seconds, 1)
     return query
 
 
@@ -520,19 +575,24 @@ def github_query(keyword: str, timeout: float = DEFAULT_TIMEOUT, per_page: int =
     """GitHub repository search, phrase-narrowed to name/description.
 
     A multi-word keyword is quoted so "receipt tracker" does not match every
-    repository that mentions receipt and tracker anywhere.
+    repository that mentions receipt and tracker anywhere. Archived
+    repositories are left out (archived:false): a read-only project is not a
+    competitor in the market today.
     """
     phrase = keyword.replace('"', "").strip()
     if " " in phrase:
-        search = '"%s" in:name,description' % phrase
+        search = '"%s" in:name,description archived:false' % phrase
     else:
-        search = "%s in:name,description" % phrase
+        search = "%s in:name,description archived:false" % phrase
     params = urllib.parse.urlencode(
         {"q": search, "sort": "stars", "order": "desc", "per_page": per_page}
     )
     url = GITHUB_ENDPOINT + "?" + params
     query = _query("github", keyword, url)
     query["search_expression"] = search
+    query["search_url"] = "https://github.com/search?" + urllib.parse.urlencode(
+        {"q": search, "type": "repositories", "s": "stars", "o": "desc"}
+    )
     headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
     if token:
         headers["Authorization"] = "Bearer %s" % token
@@ -582,6 +642,9 @@ def hn_query(keyword: str, timeout: float = DEFAULT_TIMEOUT, per_page: int = 20)
     url = HN_ENDPOINT + "?" + params
     query = _query("hackernews", keyword, url)
     query["search_expression"] = search
+    query["search_url"] = "https://hn.algolia.com/?" + urllib.parse.urlencode(
+        {"query": search, "type": "story", "sort": "byPopularity", "dateRange": "all"}
+    )
     try:
         payload = http_get_json(url, timeout=timeout)
         hits = _require_list(payload, "hits", "Hacker News")
@@ -624,6 +687,8 @@ def itunes_query(keyword: str, timeout: float = DEFAULT_TIMEOUT, country: str = 
     url = ITUNES_ENDPOINT + "?" + params
     query = _query("itunes", keyword, url)
     query["country"] = country
+    # The App Store has no public web search page; the API answer itself is the link.
+    query["search_url"] = url
     try:
         payload = http_get_json(url, timeout=timeout)
         results = _require_list(payload, "results", "iTunes")
@@ -651,6 +716,7 @@ def itunes_query(keyword: str, timeout: float = DEFAULT_TIMEOUT, country: str = 
                 "url": item.get("trackViewUrl") or "",
                 "updated_at": item.get("currentVersionReleaseDate"),
                 "genre": item.get("primaryGenreName"),
+                "description": clip(item.get("description") or "", 300),
             }
         )
     query["items"] = items
@@ -662,6 +728,7 @@ def npm_search(keyword: str, timeout: float = DEFAULT_TIMEOUT, size: int = DEFAU
     params = urllib.parse.urlencode({"text": keyword, "size": size})
     url = NPM_SEARCH_ENDPOINT + "?" + params
     query = _query("npm", keyword, url)
+    query["search_url"] = "https://www.npmjs.com/search?" + urllib.parse.urlencode({"q": keyword})
     try:
         payload = http_get_json(url, timeout=timeout)
         objects = _require_list(payload, "objects", "npm")
@@ -782,6 +849,220 @@ def _name_matches(name: str, tokens) -> bool:
     return all(token in flat for token in tokens)
 
 
+# ---------------------------------------------------------------------------
+# Relevance: is a returned row the same product or market as the idea?
+# ---------------------------------------------------------------------------
+
+RELEVANCE_LABELS = ("direct", "adjacent", "unrelated", "unverified")
+RELEVANCE_RANK = {"direct": 3, "adjacent": 2, "unverified": 1, "unrelated": 0}
+
+# Phrases that contain a common product word but name a different thing
+# ("read receipt" is a chat feature, not a receipt for an expense). A row that
+# carries one is "unrelated" unless the idea itself uses the phrase.
+# shortcut: hand-kept list; add a pair when a live run shows a new false friend.
+SENSE_TRAPS = (
+    "read receipt",
+    "torrent tracker",
+    "bittorrent tracker",
+    "issue tracker",
+    "bug tracker",
+    "gps tracker",
+)
+
+_STEM_SUFFIXES = ("ings", "ers", "ing", "ies", "es", "er", "ed", "s")
+
+
+def _stem(token: str) -> str:
+    """Crude English stem so tracker/tracking/trackers and receipt/receipts meet."""
+    if not token or not token.isascii():
+        return token
+    for suffix in _STEM_SUFFIXES:
+        if token.endswith(suffix) and len(token) - len(suffix) >= 4:
+            return token[: -len(suffix)]
+    return token
+
+
+def _relevance_text(text: str) -> str:
+    text = re.sub(r"([a-z])([A-Z])", r"\1 \2", text or "")
+    return unicodedata.normalize("NFKC", text).lower()
+
+
+def _stem_hit(stem: str, stems, norm: str) -> bool:
+    if not stem:
+        return False
+    if not stem.isascii():
+        return stem in norm  # Hangul: particles attach, so match inside words
+    for other in stems:
+        if other == stem:
+            return True
+        if len(stem) >= 4 and len(other) >= 4 and (other.startswith(stem) or stem.startswith(other)):
+            return True
+    return False
+
+
+def _foreign_script(text: str) -> bool:
+    """True when most letters are neither Latin nor Hangul (rules cannot read it)."""
+    latin = hangul = other = 0
+    for char in text or "":
+        if not char.isalpha():
+            continue
+        if char.isascii():
+            latin += 1
+        elif "\uac00" <= char <= "\ud7a3":
+            hangul += 1
+        else:
+            other += 1
+    return other > latin + hangul
+
+
+def idea_terms(idea: str):
+    """Content words of the whole idea, in order (stopwords and category labels dropped)."""
+    terms = []
+    for run in _word_runs(idea):
+        for token in run:
+            if token not in terms:
+                terms.append(token)
+    return terms
+
+
+# Words that say what kind of software it is rather than what it handles: "menu planner"
+# is about menus, "재고 관리" about stock. The handled noun is the phrase's real head.
+FUNCTION_HEADS = KO_GENERIC_HEADS | set(
+    "app apps tool tools system software platform service management manager tracker tracking "
+    "planner scanner maker builder generator organizer log logger list assistant "
+    "정리 기록 앱 알림 도우미".split()
+)
+
+
+def _phrase_modifiers(phrase: str):
+    """(stems of the words before the head noun, the head) for a searched phrase.
+    "cafe inventory" -> ({"cafe"}, "inventory"); "inventory management" -> (set(), "inventory")."""
+    core = [token for token in _keyword_tokens(phrase) if token not in FUNCTION_HEADS]
+    if len(core) < 2:
+        return set(), core[0] if core else ""
+    return {_stem(token) for token in core[:-1]}, core[-1]
+
+
+def classify_relevance(name: str, text: str, phrase: str, idea: str):
+    """Deterministic fit of one returned row: direct, adjacent, unrelated, unverified.
+
+    direct     every word of the searched phrase appears in the row's name or text
+    adjacent   the row shares at least one other word of the idea, and not only the
+               words that modify the phrase's head ("cafe" in "cafe inventory")
+    unrelated  a false-friend phrase (SENSE_TRAPS), or no shared word at all
+    unverified the description is in a script the rules cannot read
+    Returns (label, reason).
+    """
+    norm = _relevance_text("%s %s" % (name or "", text or ""))
+    stems = [_stem(token) for token in _TOKEN_RE.findall(norm)]
+    phrase_stems = [_stem(token) for token in _keyword_tokens(phrase)]
+    idea_stems = [_stem(token) for token in idea_terms(idea)]
+    idea_norm = " ".join(idea_stems + phrase_stems)
+    for trap in SENSE_TRAPS:
+        trap_stems = [_stem(word) for word in trap.split()]
+        if not any(stem in phrase_stems for stem in trap_stems):
+            continue
+        joined = " ".join(stems)
+        if " ".join(trap_stems) in joined and " ".join(trap_stems) not in idea_norm:
+            return "unrelated", 'contains "%s", a different product' % trap
+    if text and _foreign_script(text):
+        return "unverified", "description is in a script these rules cannot read"
+    if phrase_stems and all(_stem_hit(stem, stems, norm) for stem in phrase_stems):
+        return "direct", "names every word of the searched phrase"
+    shared = [stem for stem in idea_stems + phrase_stems if _stem_hit(stem, stems, norm)]
+    modifiers, head = _phrase_modifiers(phrase)
+    if shared and set(shared) <= modifiers:
+        # "La La Land Cafe" for "cafe inventory": a cafe's own app, not an inventory tool.
+        return "unrelated", 'shares only "%s", which says who it is for, not "%s"' % (", ".join(sorted(set(shared))), head)
+    if shared:
+        return "adjacent", "shares: %s" % ", ".join(sorted(set(shared)))
+    return "unrelated", "shares no word with the idea"
+
+
+def _row_text(source: str, item):
+    """(name, text) a row is judged on: the repo name without its owner, a story title, an app."""
+    if source == "github":
+        return (item.get("name") or "").split("/")[-1], item.get("description") or ""
+    if source == "hackernews":
+        return item.get("title") or "", ""
+    return item.get("name") or "", " ".join(
+        part for part in (item.get("genre"), item.get("description")) if part
+    )
+
+
+GAME_GENRES = ("Games", "게임")
+_GAME_WORDS = re.compile(r"\bgam(e|es|ing)\b|게임", re.IGNORECASE)
+
+
+def annotate_relevance(queries, idea: str):
+    """Tag every returned row in place with relevance + reason; raw rows stay intact."""
+    for query in queries or []:
+        if query.get("status") != "ok":
+            continue
+        source = "itunes" if query.get("source") == "itunes" else query.get("source")
+        about_games = bool(_GAME_WORDS.search("%s %s" % (idea or "", query.get("keyword") or "")))
+        for item in query.get("items") or []:
+            name, text = _row_text(source, item)
+            if source == "itunes" and not about_games and (
+                item.get("genre") in GAME_GENRES or _GAME_WORDS.search(item.get("name") or "")
+            ):
+                # "cafe inventory" returns cafe-management games with tens of thousands of ratings;
+                # some file under Education or Entertainment but say "Game" in the name.
+                item["relevance"] = "unrelated"
+                item["relevance_reason"] = (
+                    "a game (App Store genre %s); the idea is not a game" % item["genre"]
+                    if item.get("genre") in GAME_GENRES
+                    else 'a game ("game" in its name); the idea is not a game'
+                )
+                continue
+            label, reason = classify_relevance(name, text, query.get("keyword") or "", idea)
+            item["relevance"] = label
+            item["relevance_reason"] = reason
+
+
+def judged_scope(idea: str, primary: str, candidates, queries):
+    """What the verdict actually covers, versus what the person asked about.
+
+    Words of the idea that are not in the baseline query ("couples" in
+    "menu planner for couples") were not part of the scored search. The niche
+    is only judged when retrieved rows mention one of those words.
+    """
+    if not idea or idea == ", ".join(candidates):
+        return {"judged": primary, "left_out": [], "niche_rows": None, "niche_on_hold": False}
+    base = [_stem(token) for token in _keyword_tokens(primary)]
+    left_out = [term for term in idea_terms(idea) if not _stem_hit(_stem(term), base, primary.lower())]
+    rows = 0
+    for query in queries:
+        if query.get("status") != "ok" or query.get("keyword") != primary:
+            continue
+        source = "itunes" if query.get("source") == "itunes" else query.get("source")
+        for item in _kept(query.get("items")):
+            name, text = _row_text(source, item)
+            norm = _relevance_text("%s %s" % (name, text))
+            stems = [_stem(token) for token in _TOKEN_RE.findall(norm)]
+            if any(_stem_hit(_stem(term), stems, norm) for term in left_out):
+                rows += 1
+    return {
+        "judged": primary,
+        "left_out": left_out,
+        "niche_rows": rows if left_out else None,
+        "niche_on_hold": bool(left_out) and rows == 0,
+    }
+
+
+def _kept(items):
+    """Rows that may count toward a score: everything not judged unrelated."""
+    return [item for item in items or [] if item.get("relevance") != "unrelated"]
+
+
+def _best(items, key):
+    """Strongest row, preferring verified fit over raw size."""
+    kept = _kept(items)
+    if not kept:
+        return None
+    return max(kept, key=lambda item: (RELEVANCE_RANK.get(item.get("relevance"), 1) >= 2, key(item)))
+
+
 def _fmt_int(value) -> str:
     if value is None:
         return "n/a"
@@ -795,12 +1076,19 @@ def _fmt_int(value) -> str:
 # Scoring: transparent, rule-based, and null when evidence is missing
 # ---------------------------------------------------------------------------
 
+# Saturation counts how many players there are; the reality signal measures how
+# far the strongest one got. No raw number feeds both: top-repo stars and the
+# most-rated app's ratings are reality inputs only, while saturation counts
+# established players (repos with >= 100 stars, apps with >= 1,000 ratings).
+ESTABLISHED_REPO_STARS = 100
+ESTABLISHED_APP_RATINGS = 1000
+
 SATURATION_WEIGHTS = {
-    "GitHub breadth": 0.26,
-    "GitHub depth": 0.20,
+    "GitHub breadth": 0.22,
+    "GitHub established repos": 0.14,
     "Hacker News volume": 0.14,
-    "App Store presence": 0.16,
-    "App Store traction": 0.24,
+    "App Store presence": 0.20,
+    "App Store established apps": 0.30,
 }
 
 REALITY_WEIGHTS = {
@@ -867,8 +1155,9 @@ def duplicate_likelihood(saturation, facts):
     return "low"
 
 
-def confidence_for(ok_sources, evidence_items):
-    if ok_sources >= 3 and evidence_items >= 12:
+def confidence_for(ok_sources, evidence_items, coverage=1.0):
+    """coverage: the share of score weight that was actually measured (0..1)."""
+    if ok_sources >= 3 and evidence_items >= 12 and coverage >= 0.75:
         return "high"
     if ok_sources >= 2 and evidence_items >= 5:
         return "medium"
@@ -893,12 +1182,13 @@ def score_facts(facts):
             "gh_total",
         ),
         _component(
-            "GitHub depth",
-            SATURATION_WEIGHTS["GitHub depth"],
-            _ratio_log(facts.get("github_top_stars"), 20000),
-            facts.get("github_top_stars"),
-            "stars",
-            "gh_stars",
+            "GitHub established repos",
+            SATURATION_WEIGHTS["GitHub established repos"],
+            # Out of the returned rows (default 5), so 3 established repos is full.
+            None if facts.get("github_established") is None else min(1.0, facts["github_established"] / 3.0),
+            facts.get("github_established"),
+            "repos_est",
+            "gh_established",
         ),
         _component(
             "Hacker News volume",
@@ -913,18 +1203,20 @@ def score_facts(facts):
         _component(
             "App Store presence",
             SATURATION_WEIGHTS["App Store presence"],
-            None if facts.get("ios_app_count") is None else min(1.0, float(facts["ios_app_count"]) / 8.0),
-            facts.get("ios_app_count"),
-            "apps",
-            "ios_count",
+            # iTunes fills its 20 slots for almost any phrase, so the raw
+            # resultCount saturated at 8; only rows not judged unrelated count, out of 10.
+            None if facts.get("ios_relevant_apps") is None else min(1.0, facts["ios_relevant_apps"] / 10.0),
+            facts.get("ios_relevant_apps"),
+            "apps_rel",
+            "ios_relevant",
         ),
         _component(
-            "App Store traction",
-            SATURATION_WEIGHTS["App Store traction"],
-            _ratio_log(facts.get("ios_max_ratings"), 20000),
-            facts.get("ios_max_ratings"),
-            "ratings",
-            "ios_ratings",
+            "App Store established apps",
+            SATURATION_WEIGHTS["App Store established apps"],
+            None if facts.get("ios_established_apps") is None else min(1.0, facts["ios_established_apps"] / 5.0),
+            facts.get("ios_established_apps"),
+            "apps_est",
+            "ios_established",
         ),
     ]
 
@@ -964,15 +1256,23 @@ def score_facts(facts):
         _component(
             "Monetization evidence",
             REALITY_WEIGHTS["Monetization evidence"],
-            None if facts.get("ios_paid_apps") is None else (1.0 if facts["ios_paid_apps"] > 0 else 0.0),
+            # 0 paid apps is not "no monetization": free + in-app subscription apps
+            # also report price 0, so only a positive count is evidence.
+            1.0 if (facts.get("ios_paid_apps") or 0) > 0 else None,
             facts.get("ios_paid_apps"),
             "paid",
             "ios_paid",
         ),
     ]
 
+    if facts.get("ios_paid_apps") == 0:
+        reality_components[-1]["status"] = "unmeasurable"
     saturation, sat_used = _weighted_score(sat_components)
     reality, reality_used = _weighted_score(reality_components)
+    coverage = {
+        "saturation": _coverage(sat_components),
+        "reality": _coverage(reality_components),
+    }
 
     if saturation is not None:
         saturation = round(saturation, 1)
@@ -985,11 +1285,21 @@ def score_facts(facts):
         "reality_signal": reality,
         "duplicate_likelihood": duplicate_likelihood(saturation, facts),
         "confidence": confidence_for(
-            len(facts.get("_ok_sources") or []), facts.get("_evidence_items") or 0
+            len(facts.get("_ok_sources") or []),
+            facts.get("_evidence_items") or 0,
+            min(coverage["saturation"], coverage["reality"]),
         ),
+        "coverage": coverage,
         "components": {"saturation": sat_components, "reality": reality_components},
         "components_used": {"saturation": sat_used, "reality": reality_used},
     }
+
+
+def _coverage(components):
+    """Share of the score's weight that had a measured value."""
+    total = sum(component["weight"] for component in components)
+    measured = sum(component["weight"] for component in components if component["value"] is not None)
+    return round(measured / total, 3) if total else 0.0
 
 
 def _component(name, weight, value, raw, unit, basis_key):
@@ -1042,6 +1352,37 @@ def verdict_sentence(tier, keyword, facts, lang="en"):
 # ---------------------------------------------------------------------------
 
 
+STRONGER_PHRASE_FACTOR = 10
+
+
+def _max_related_ratings(queries):
+    """Most ratings on a related app; 0 when the searches answered with no related app,
+    None when nothing answered or the answer omitted rating counts (unknown is not 0)."""
+    answered = [query for query in queries if query.get("status") == "ok"]
+    if not answered:
+        return None
+    related = [item for query in answered for item in (query.get("items") or []) if item.get("relevance") != "unrelated"]
+    known = [item["ratings"] for item in related if isinstance(item.get("ratings"), (int, float)) and not isinstance(item.get("ratings"), bool)]
+    if known:
+        return max(known)
+    return None if related else 0
+
+
+def stronger_app_phrase(primary, ios_queries, alternatives):
+    """(phrase, its max ratings, baseline max ratings) when another phrase's App Store
+    evidence dwarfs the baseline's: an established app (1,000+ ratings) and 10x the baseline."""
+    base = _max_related_ratings([query for query in ios_queries if query.get("country") == "kr"])
+    if base is None:
+        return None
+    best = None
+    for query in alternatives:
+        top = _max_related_ratings([query])
+        if top and top >= ESTABLISHED_APP_RATINGS and top >= STRONGER_PHRASE_FACTOR * max(base, 1):
+            if best is None or top > best[1]:
+                best = (query.get("keyword"), top, base)
+    return best
+
+
 def _safe_call(func, keyword, *args, **kwargs):
     """Run a provider and never let an unexpected bug kill the whole report."""
     try:
@@ -1078,14 +1419,21 @@ def build_facts(primary, gh_queries, hn_queries, ios_queries, npm_queries, name_
         "github_recent_ratio": None,
         "github_direct_matches": None,
         "github_returned": None,
+        "github_excluded_unrelated": None,
+        "github_established": None,
         "hn_total": None,
         "hn_max_engagement": None,
         "hn_recent_share": None,
         "hn_returned": None,
+        "hn_excluded_unrelated": None,
         "ios_app_count": None,
         "ios_max_ratings": None,
         "ios_paid_apps": None,
         "ios_rated_apps": None,
+        "ios_excluded_unrelated": None,
+        "ios_returned": None,
+        "ios_relevant_apps": None,
+        "ios_established_apps": None,
         "npm_total": None,
         "package_names": [],
         "_ok_sources": [],
@@ -1094,15 +1442,21 @@ def build_facts(primary, gh_queries, hn_queries, ios_queries, npm_queries, name_
 
     github = _find_query(gh_queries, primary)
     if github and github.get("status") == "ok":
-        items = github.get("items") or []
+        returned = github.get("items") or []
+        items = _kept(returned)
         facts["github_total"] = github.get("total")
-        facts["github_returned"] = len(items)
+        facts["github_returned"] = len(returned)
+        facts["github_excluded_unrelated"] = len(returned) - len(items)
         facts["github_top_stars"] = max([item["stars"] for item in items], default=0)
         if items:
             fresh = [item for item in items if _within_days(item.get("pushed_at"), 365, now)]
             facts["github_recent_ratio"] = round(len(fresh) / float(len(items)), 3)
         else:
-            facts["github_recent_ratio"] = 0.0
+            # Nothing returned: 0. Everything returned was unrelated: not measured.
+            facts["github_recent_ratio"] = None if returned else 0.0
+        facts["github_established"] = sum(
+            1 for item in items if not item.get("archived") and item["stars"] >= ESTABLISHED_REPO_STARS
+        )
         facts["github_direct_matches"] = sum(
             1 for item in items if _name_matches((item.get("name") or "").split("/")[-1], tokens)
         )
@@ -1111,9 +1465,11 @@ def build_facts(primary, gh_queries, hn_queries, ios_queries, npm_queries, name_
 
     hackernews = _find_query(hn_queries, primary)
     if hackernews and hackernews.get("status") == "ok":
-        items = hackernews.get("items") or []
+        returned = hackernews.get("items") or []
+        items = _kept(returned)
         facts["hn_total"] = hackernews.get("total")
-        facts["hn_returned"] = len(items)
+        facts["hn_returned"] = len(returned)
+        facts["hn_excluded_unrelated"] = len(returned) - len(items)
         facts["hn_max_engagement"] = max(
             [item["points"] + item["comments"] for item in items], default=0
         )
@@ -1121,7 +1477,7 @@ def build_facts(primary, gh_queries, hn_queries, ios_queries, npm_queries, name_
             recent = [item for item in items if _within_days(item.get("created_at"), 730, now)]
             facts["hn_recent_share"] = round(len(recent) / float(len(items)), 3)
         else:
-            facts["hn_recent_share"] = 0.0
+            facts["hn_recent_share"] = None if returned else 0.0
         facts["_ok_sources"].append("hackernews")
         facts["_evidence_items"] += len(items)
 
@@ -1133,12 +1489,18 @@ def build_facts(primary, gh_queries, hn_queries, ios_queries, npm_queries, name_
             ios_ok = True
             ios_counts.append(query.get("total") or 0)
             ios_items.extend(query.get("items") or [])
+    ios_returned = len(ios_items)
+    ios_items = _kept(ios_items)
     if ios_ok:
         facts["ios_app_count"] = max(ios_counts) if ios_counts else 0
         ratings = [item["ratings"] for item in ios_items if item.get("ratings") is not None]
         prices = [item["price"] for item in ios_items if item.get("price") is not None]
         # No app carried the field at all: unverified, not zero.
         facts["ios_max_ratings"] = max(ratings) if ratings else (0 if not ios_items else None)
+        facts["ios_excluded_unrelated"] = ios_returned - len(ios_items)
+        facts["ios_relevant_apps"] = len(ios_items)
+        facts["ios_established_apps"] = sum(1 for count in ratings if count >= ESTABLISHED_APP_RATINGS)
+        facts["ios_returned"] = ios_returned
         facts["ios_paid_apps"] = sum(1 for price in prices if price > 0) if prices or not ios_items else None
         facts["ios_rated_apps"] = sum(1 for count in ratings if count > 0)
         facts["_ok_sources"].append("appstore")
@@ -1319,10 +1681,10 @@ def _build_warnings(sources, facts, primary, candidates, dev_mode, lang="en", au
                         ko,
                         "Authenticated GitHub search allows 30 requests per minute; wait for the reset and re-run."
                         if authenticated
-                        else "Unauthenticated GitHub search allows 10 requests per minute: set GITHUB_TOKEN to raise it to 30.",
+                        else "Unauthenticated GitHub search allows 10 requests per minute: set GITHUB_TOKEN to raise it to 30, or wait a minute and re-run with --cache-dir so answers that already worked are not fetched again.",
                         "인증된 GitHub 검색은 분당 30회까지입니다. 초기화 시각 뒤에 다시 실행하세요."
                         if authenticated
-                        else "인증 없는 GitHub 검색은 분당 10회까지입니다. GITHUB_TOKEN을 설정하면 30회로 늘어납니다.",
+                        else "인증 없는 GitHub 검색은 분당 10회까지입니다. GITHUB_TOKEN을 설정하면 30회로 늘어나고, 1분 뒤 --cache-dir를 붙여 다시 실행하면 이미 받은 응답은 다시 가져오지 않습니다.",
                     )
                 )
         if _rollup(queries) == "partial":
@@ -1346,8 +1708,8 @@ def _build_warnings(sources, facts, primary, candidates, dev_mode, lang="en", au
         warnings.append(
             _t(
                 ko,
-                "iTunes resultCount is capped by --limit; treat it as presence of apps, not as market size.",
-                "iTunes resultCount는 --limit에서 잘립니다. 시장 규모가 아니라 앱 존재 신호로만 보세요.",
+                "iTunes resultCount is capped at 20 apps per query; treat it as presence of apps, not as market size.",
+                "iTunes resultCount는 질의당 20개에서 잘립니다. 시장 규모가 아니라 앱 존재 신호로만 보세요.",
             )
         )
     if facts.get("hn_total") is not None:
@@ -1453,8 +1815,9 @@ METHOD_LIMITS_EN = [
     "A 0 does not mean \"no market\". It means this index returned nothing for this query; physical products, services, and B2B workflows are often invisible here.",
     "resultCount and total_count are search-index numbers, not revenue, users, or market size. No free source in this run reports revenue, MAU, or pricing pages.",
     "Scores are a deterministic function of the counts shown in this report. Change --limit or --keywords and the numbers change; nothing is a prediction of success.",
-    "A free app with in-app subscriptions shows price 0 in the iTunes API: 'paid apps' detects upfront pricing only, never subscription revenue.",
+    "A free app with in-app subscriptions shows price 0 in the iTunes API, so 'paid apps' detects upfront pricing only. When no returned app has a price above 0, monetization is reported as not measurable (null), its weight moves to the other reality signals, and the coverage figure next to each score table drops.",
     "Sources without a free public API (Product Hunt, BetaList, Disquiet, Flippa, Acquire.com, fello) are listed as manual checks and were NOT counted in the score.",
+    "Each returned row gets a fit label (direct / adjacent / unrelated / unverified) from a fixed word-overlap rule, not from reading it. Unrelated rows stay in --json and in the tables but count toward no score; index totals (total_count, nbHits) cannot be filtered this way.",
 ]
 
 METHOD_LIMITS_KO = [
@@ -1462,8 +1825,9 @@ METHOD_LIMITS_KO = [
     "0은 '시장 없음'이 아니라 '이 색인에서 이 검색어로 아무것도 안 나옴'입니다. 실물 제품·서비스·B2B 워크플로는 여기에 잘 안 잡힙니다.",
     "resultCount·total_count는 검색 색인의 수치이며 매출·사용자 수·시장 규모가 아닙니다. 이번 실행에서 매출·MAU·가격 페이지를 알려주는 무료 출처는 없습니다.",
     "점수는 이 보고서에 표시된 수치로만 계산되는 결정론적 함수입니다. --limit·--keywords를 바꾸면 점수도 바뀌며, 성공 예측이 아닙니다.",
-    "인앱 구독이 있는 무료 앱은 iTunes API에서 가격 0으로 나옵니다. '유료 앱' 수는 선불 가격만 감지하며 구독 매출은 알 수 없습니다.",
+    "인앱 구독이 있는 무료 앱은 iTunes API에서 가격 0으로 나오므로 '유료 앱' 수는 선불 가격만 감지합니다. 가격이 0보다 큰 앱이 하나도 없으면 수익화는 '측정 불가(null)'로 두고, 그 가중치는 다른 실수요 신호로 옮기며, 점수표 옆 측정 가중치 비율이 내려갑니다.",
     "무료 공개 API가 없는 곳(Product Hunt, BetaList, Disquiet, Flippa, Acquire.com, fello)은 수동 확인 목록으로만 제공하며 점수에 넣지 않았습니다.",
+    "반환된 각 행에는 고정된 단어 겹침 규칙으로 관련성(직접·인접·무관·미확인)을 붙입니다. 내용을 읽고 판단한 것이 아닙니다. 무관 행은 --json과 표에는 남지만 어떤 점수에도 들어가지 않으며, 색인 총계(total_count, nbHits)는 이 방식으로 거를 수 없습니다.",
 ]
 
 
@@ -1475,14 +1839,56 @@ def build_report(
     limit: int = DEFAULT_LIMIT,
     dev=None,
     github_token=None,
+    progress=None,
+    deadline=None,
+    sleep=None,
 ):
-    """Gather evidence and assemble the full report dictionary."""
+    """Gather evidence and assemble the full report dictionary.
+
+    progress: optional callable(str) told about each request as it finishes
+    (the CLI sends it to stderr, so --json stdout stays clean).
+    deadline: optional total seconds for the whole run; requests that would
+    start after it are not sent and are marked "deadline", and the report is
+    built from whatever answered.
+    sleep: optional callable(seconds) for the one GitHub rate-limit wait
+    (the MCP server passes one that a cancellation can interrupt).
+    """
     candidates = [keyword for keyword in keywords if keyword]
     if not candidates:
         raise InputError("no searchable keyword could be derived from the input")
 
+    started = time.monotonic()
+    say = progress or (lambda message: None)
+    not_sent = []
+
+    def remaining():
+        return None if deadline is None else deadline - (time.monotonic() - started)
+
+    def call(source, func, keyword, *args):
+        left = remaining()
+        if left is not None and left <= 0:
+            query = _query(source, keyword, "")
+            query["status"] = "deadline"
+            query["error"] = "not sent: --deadline of %gs reached" % deadline
+            query["retrieved_at"] = _now_iso()
+            not_sent.append("%s \"%s\"" % (SOURCE_LABELS.get(source, source), keyword))
+            say('%s "%s": skipped (deadline reached)' % (SOURCE_LABELS.get(source, source), keyword))
+            return query
+        budget = timeout if left is None else max(1.0, min(timeout, left))
+        result = _safe_call(func, keyword, budget, *args)
+        label = SOURCE_LABELS.get(source, source)
+        if isinstance(result, dict) and "status" in result:
+            if result.get("status") == "ok":
+                say('%s "%s": ok, %d rows (%.1fs)' % (label, keyword, len(result.get("items") or []), time.monotonic() - started))
+            else:
+                say('%s "%s": %s (%.1fs)' % (label, keyword, result.get("status"), time.monotonic() - started))
+        else:
+            say('%s "%s": checked (%.1fs)' % (label, keyword, time.monotonic() - started))
+        return result
+
     github_token = github_token if github_token is not None else os.environ.get("GITHUB_TOKEN")
     gh_queries = []
+    backed_off = False
     for kw in candidates:
         if any(query.get("status") == "rate_limited" for query in gh_queries):
             # Every further call would fail the same way and push the reset back.
@@ -1492,7 +1898,23 @@ def build_report(
             skipped["retrieved_at"] = _now_iso()
             gh_queries.append(skipped)
             continue
-        gh_queries.append(_safe_call(github_query, kw, timeout, limit, github_token))
+        result = call("github", github_query, kw, limit, github_token)
+        wait = result.get("retry_wait")
+        left = remaining()
+        if (
+            result.get("status") == "rate_limited"
+            and not backed_off
+            and wait is not None
+            and wait <= GITHUB_MAX_BACKOFF
+            and (left is None or left > wait + 2)
+        ):
+            # One wait for the reset the API announced, then one retry; never a loop.
+            backed_off = True
+            say("GitHub rate limited; waiting %ds for the reset, then retrying once" % int(math.ceil(wait)))
+            (sleep or time.sleep)(wait + 1)
+            result = call("github", github_query, kw, limit, github_token)
+            result["after_backoff"] = True
+        gh_queries.append(result)
 
     def pick_baseline():
         """First multi-word query that actually returned matches.
@@ -1519,12 +1941,26 @@ def build_report(
         return candidates[0]
 
     primary = pick_baseline()
-    hn_queries = [_safe_call(hn_query, kw, timeout) for kw in candidates]
+    hn_queries = [call("hackernews", hn_query, kw) for kw in candidates]
 
     countries = ["us"] if lang == "en" else (["kr"] if lang == "ko" else ["us", "kr"])
     ios_queries = [
-        _safe_call(itunes_query, primary, timeout, country, max(20, limit)) for country in countries
+        call("appstore", itunes_query, primary, country, max(20, limit)) for country in countries
     ]
+
+    # GitHub barely indexes Korean, so for Korean phrases the KR App Store carries the verdict.
+    # Search it for the other Korean phrases too, to say when one of them names a far bigger category.
+    ios_alternatives = []
+    if lang in ("ko", "both") and is_korean(primary):
+        for kw in candidates:
+            left = remaining()
+            # Korean is head-final: a phrase that sits before the baseline in the idea modifies it
+            # ("동네 카페" in "동네 카페 재고 관리"), so it is a niche of the idea, not another name for it.
+            modifier = bool(idea) and kw in idea and primary in idea and idea.index(kw) < idea.index(primary)
+            if kw != primary and not modifier and is_korean(kw) and " " in kw and (left is None or left > timeout):
+                ios_alternatives.append(call("appstore", itunes_query, kw, "kr", 20))
+
+    annotate_relevance(gh_queries + hn_queries + ios_queries + ios_alternatives, idea or " ".join(candidates))
 
     if dev is None:
         dev_mode, dev_reason = detect_dev_mode(idea, candidates)
@@ -1535,18 +1971,28 @@ def build_report(
     npm_queries = []
     name_checks = []
     if dev_mode:
-        npm_queries = [_safe_call(npm_search, primary, timeout, limit)]
+        npm_queries = [call("npm", npm_search, primary, limit)]
         for keyword in candidates[:2]:
-            name_checks.append(_safe_call(name_availability, keyword, timeout))
+            if (remaining() or 1) > 0:
+                name_checks.append(call("package_names", name_availability, keyword))
+            else:
+                not_sent.append('Package names "%s"' % keyword)
 
     facts = build_facts(primary, gh_queries, hn_queries, ios_queries, npm_queries, name_checks)
     verdict = score_facts(facts)
+    stronger = stronger_app_phrase(primary, ios_queries, ios_alternatives)
+    if is_korean(primary) and verdict["confidence"] in ("high", "medium"):
+        # Two of the three sources barely index Korean; the call rests on one storefront.
+        cap = "low" if stronger else "medium"
+        if verdict["confidence"] == "high" or cap == "low":
+            verdict["confidence"] = cap
     verdict["summary"] = verdict_sentence(verdict["saturation_tier"], primary, verdict, lang)
 
     sources = {
         "github": {"endpoint": GITHUB_ENDPOINT, "status": _rollup(gh_queries), "queries": gh_queries},
         "hackernews": {"endpoint": HN_ENDPOINT, "status": _rollup(hn_queries), "queries": hn_queries},
-        "appstore": {"endpoint": ITUNES_ENDPOINT, "status": _rollup(ios_queries), "queries": ios_queries},
+        "appstore": {"endpoint": ITUNES_ENDPOINT, "status": _rollup(ios_queries), "queries": ios_queries,
+                     "other_phrases": ios_alternatives},
         "npm": {"endpoint": NPM_SEARCH_ENDPOINT, "status": _rollup(npm_queries), "queries": npm_queries},
         "package_names": name_checks,
         "product_hunt": {
@@ -1559,7 +2005,54 @@ def build_report(
         },
     }
 
+    scope = judged_scope(idea, primary, candidates, gh_queries + hn_queries + ios_queries)
     warnings = _build_warnings(sources, facts, primary, candidates, dev_mode, lang, bool(github_token))
+    if CACHE["hits"]:
+        warnings.insert(
+            0,
+            _t(
+                lang == "ko",
+                "%d answer(s) came from the --cache-dir cache and can be up to %d minutes old." % (CACHE["hits"], CACHE["ttl"] // 60),
+                "응답 %d건은 --cache-dir 캐시에서 왔으며 최대 %d분 전 자료일 수 있습니다." % (CACHE["hits"], CACHE["ttl"] // 60),
+            ),
+        )
+    if not_sent:
+        warnings.insert(
+            0,
+            _t(
+                lang == "ko",
+                "Partial result: the --deadline of %gs was reached before %d request(s) were sent (%s). Their weight was spread over the sources that answered."
+                % (deadline, len(not_sent), ", ".join(not_sent)),
+                "부분 결과: --deadline %g초가 지나 요청 %d건을 보내지 않았습니다(%s). 그 가중치는 응답한 출처로 나눠 계산했습니다."
+                % (deadline, len(not_sent), ", ".join(not_sent)),
+            ),
+        )
+    failed_alternatives = [query for query in ios_alternatives if query.get("status") != "ok"]
+    if failed_alternatives:
+        warnings.insert(
+            0,
+            _t(
+                lang == "ko",
+                "The comparison App Store search for %s failed (%s), so whether another phrase names a bigger category was not fully checked."
+                % (", ".join('"%s"' % q.get("keyword") for q in failed_alternatives), ", ".join(sorted({str(q.get("status")) for q in failed_alternatives}))),
+                "비교용 App Store 검색 %s이(가) 실패해(%s) 다른 말이 더 큰 카테고리를 가리키는지 끝까지 확인하지 못했습니다."
+                % (", ".join("「%s」" % q.get("keyword") for q in failed_alternatives), ", ".join(sorted({str(q.get("status")) for q in failed_alternatives}))),
+            ),
+        )
+    if stronger:  # inserted last so it leads the notes
+        keyword, best, base = stronger
+        warnings.insert(
+            0,
+            _t(
+                lang == "ko",
+                '"%s" finds far stronger App Store evidence than the baseline "%s": its most-rated related app has %s ratings versus %s. '
+                "If that phrase names the category better, re-run with it first in --keywords. Confidence is capped at low."
+                % (keyword, primary, _fmt_int(best), _fmt_int(base)),
+                "「%s」 검색이 기준 키워드 「%s」보다 App Store 근거가 훨씬 강합니다(관련 앱 최다 평가 %s건 대 %s건). "
+                "그 말이 카테고리 이름에 더 가깝다면 --keywords 맨 앞에 두고 다시 돌리세요. 신뢰도는 낮음으로 제한했습니다."
+                % (keyword, primary, _fmt_int(best), _fmt_int(base)),
+            ),
+        )
     verdict["sources_ok"] = list(facts.get("_ok_sources") or [])
     verdict["sources_failed"] = [
         name
@@ -1579,11 +2072,16 @@ def build_report(
             "dev_reason": dev_reason,
             "timeout": timeout,
             "limit": limit,
+            "deadline": deadline,
+            "elapsed_seconds": round(time.monotonic() - started, 1),
+            "cache_hits": CACHE["hits"],
+            "partial": bool(not_sent),
         },
         "baseline": {
             "keyword": primary,
             "rule": "first multi-word query that returned GitHub matches (Korean phrases: first in extraction order)",
         },
+        "scope": scope,
         "verdict": verdict,
         "components": verdict["components"],
         "facts": {key: value for key, value in facts.items() if not key.startswith("_")},
@@ -1645,12 +2143,16 @@ STRINGS = {
             "ratio": "{p}% of top repos pushed in the last 365 days",
             "points": "{n} points+comments (top story)",
             "paid": "{n} paid apps found",
+            "repos_est": "{n} repos with 100+ stars",
+            "apps_rel": "{n} related apps",
+            "apps_est": "{n} apps with 1,000+ ratings",
         },
         "comp_names": {
             "GitHub breadth": "GitHub breadth",
-            "GitHub depth": "GitHub depth",
+            "GitHub established repos": "GitHub established repos",
             "Hacker News volume": "Hacker News volume",
             "App Store presence": "App Store presence",
+            "App Store established apps": "App Store established apps",
             "App Store traction": "App Store traction",
             "GitHub traction": "GitHub traction",
             "GitHub momentum": "GitHub momentum",
@@ -1666,6 +2168,9 @@ STRINGS = {
             "gh_pushed": "pushed_at of the returned repositories",
             "hn_engagement": "points + num_comments of the most-engaged story",
             "ios_paid": "iTunes price > 0 among returned apps",
+            "gh_established": "returned repos (not unrelated, not archived) with 100+ stars; 3 = full",
+            "ios_relevant": "returned apps not judged unrelated; 10 = full",
+            "ios_established": "related apps with 1,000+ userRatingCount; 5 = full",
         },
         "repo": "Repository",
         "stars": "Stars",
@@ -1718,6 +2223,29 @@ STRINGS = {
         "sat_table": "Saturation {score} - how crowded the space is",
         "reality_table": "Reality signal {score} - how much demand is proven",
         "web_search": "Web search (paste into your search tool)",
+        "unmeasurable": "{value} - not measurable (free + subscription apps also show price 0); weight moved to the other signals",
+        "coverage": "measured weight {p}%",
+        "ma_paid_note": "Price 0 does not mean nobody pays: in-app subscriptions are invisible to this API, so 0 paid apps is reported as not measurable, not as no monetization.",
+        "scope": 'Judged scope: "{judged}". Words of the idea not in the scored search: {words}.',
+        "scope_hold": "No retrieved row mentions {words}, so this verdict covers \"{judged}\" in general; the niche call is on hold until you search for it (e.g. --keywords).",
+        "scope_rows": "{n} retrieved row(s) mention {words} (see the Fit column).",
+        "n_ratings": "{n} ratings",
+        "n_points": "{n} points",
+        "n_comments": "{n} comments",
+        "open_search": "open this search",
+        "next_step": "Next step",
+        "next": {
+            "BLUE OCEAN": "Before building anything, find five people with this problem and ask how they handle it today. No competitors is not yet proof of demand.",
+            "FILLING UP": "Open the top three rows above, write down what each one misses, and pick one gap to test.",
+            "CROWDED": "Pick the one segment the leaders above serve worst and test only that wedge.",
+            "RED OCEAN": "Do not build the general version. Name the niche, price, or workflow the leaders ignore and re-run with that phrase in --keywords.",
+            "UNKNOWN": "Nothing here is a verdict yet: re-run in a minute, with GITHUB_TOKEN or --cache-dir.",
+        },
+        "agent_hint": "Give this report to an agent that has SKILL.md installed (Claude Code, Codex, Cursor) and it fills sections 4 and 5 from this evidence.",
+        "fit": "Fit",
+        "fit_labels": {"direct": "direct", "adjacent": "adjacent", "unrelated": "unrelated", "unverified": "unverified"},
+        "fit_note": "Fit is a word-overlap rule against the idea: direct = names every word of the query, adjacent = shares another word of the idea, unverified = description in a script the rules cannot read (still scored), unrelated = listed here but left out of every score and of Key evidence.",
+        "excluded": "{n} of {total} returned rows judged unrelated and left out of the score",
     },
     "ko": {
         "title": "아이디어 실현성 점검",
@@ -1753,12 +2281,16 @@ STRINGS = {
             "ratio": "최근 365일 내 푸시 {p}%",
             "points": "{n} 포인트+댓글 (최고 스토리)",
             "paid": "유료 앱 {n}개",
+            "repos_est": "스타 100+ 저장소 {n}개",
+            "apps_rel": "관련 앱 {n}개",
+            "apps_est": "평가 1,000+ 앱 {n}개",
         },
         "comp_names": {
             "GitHub breadth": "GitHub 폭",
-            "GitHub depth": "GitHub 깊이",
+            "GitHub established repos": "GitHub 자리 잡은 저장소",
             "Hacker News volume": "Hacker News 언급량",
             "App Store presence": "App Store 존재",
+            "App Store established apps": "App Store 자리 잡은 앱",
             "App Store traction": "App Store 견인력",
             "GitHub traction": "GitHub 견인력",
             "GitHub momentum": "GitHub 최근 활동",
@@ -1774,6 +2306,9 @@ STRINGS = {
             "gh_pushed": "반환된 저장소들의 pushed_at",
             "hn_engagement": "최고 관여 스토리의 points + num_comments",
             "ios_paid": "반환된 앱 중 iTunes price > 0",
+            "gh_established": "반환 저장소 중 무관·보관 제외, 스타 100개 이상 (3개 = 만점)",
+            "ios_relevant": "반환된 앱 중 무관이 아닌 앱 (10개 = 만점)",
+            "ios_established": "관련 앱 중 userRatingCount 1,000건 이상 (5개 = 만점)",
         },
         "repo": "저장소",
         "stars": "스타",
@@ -1826,6 +2361,29 @@ STRINGS = {
         "sat_table": "포화도 {score} - 공간이 얼마나 붐비는가",
         "reality_table": "실수요 신호 {score} - 수요가 얼마나 증명됐는가",
         "web_search": "웹 검색어(검색 도구에 그대로 붙여 넣기)",
+        "unmeasurable": "{value} - 측정 불가(무료+구독 앱도 가격 0으로 표시) · 가중치는 다른 신호로 재분배",
+        "coverage": "측정된 가중치 {p}%",
+        "ma_paid_note": "가격 0이 '아무도 돈을 안 낸다'는 뜻은 아닙니다. 인앱 구독은 이 API에 보이지 않으므로 유료 앱 0개는 '수익화 없음'이 아니라 '측정 불가'로 표시합니다.",
+        "scope": '실제로 판정한 범위: "{judged}". 점수에 쓴 검색에 들어가지 않은 아이디어의 단어: {words}.',
+        "scope_hold": "가져온 결과 중 {words}을(를) 언급한 행이 없습니다. 이 판정은 \"{judged}\" 전반에 대한 것이며, 니치 판정은 그 단어로 따로 검색하기 전까지 보류합니다(예: --keywords).",
+        "scope_rows": "가져온 결과 중 {n}건이 {words}을(를) 언급합니다(관련성 열 참고).",
+        "n_ratings": "평가 {n}건",
+        "n_points": "{n}포인트",
+        "n_comments": "댓글 {n}개",
+        "open_search": "이 검색 열기",
+        "next_step": "다음 한 걸음",
+        "next": {
+            "BLUE OCEAN": "만들기 전에 이 문제를 겪는 사람 다섯 명을 찾아 지금 어떻게 해결하는지 물어보세요. 경쟁자가 없다는 것만으로는 수요가 증명되지 않습니다.",
+            "FILLING UP": "위 상위 세 행을 열어 각자 놓친 점을 적고, 그중 빈틈 하나를 골라 시험하세요.",
+            "CROWDED": "위 선두 제품들이 가장 못 챙기는 사용자층 하나를 골라 그 쐐기만 시험하세요.",
+            "RED OCEAN": "범용 버전은 만들지 마세요. 선두가 외면한 니치·가격·워크플로를 한 구절로 정하고 그 구절을 --keywords에 넣어 다시 돌리세요.",
+            "UNKNOWN": "아직 판정이 아닙니다. 1분 뒤 GITHUB_TOKEN이나 --cache-dir를 붙여 다시 실행하세요.",
+        },
+        "agent_hint": "SKILL.md를 설치한 에이전트(Claude Code·Codex·Cursor)에 이 보고서를 붙이면 이 근거로 4·5절을 채웁니다.",
+        "fit": "관련성",
+        "fit_labels": {"direct": "직접", "adjacent": "인접", "unrelated": "무관", "unverified": "미확인"},
+        "fit_note": "관련성은 아이디어와의 단어 겹침 규칙입니다. 직접 = 검색어의 모든 단어를 담음, 인접 = 아이디어의 다른 단어를 공유, 미확인 = 규칙이 읽을 수 없는 문자로 된 설명(점수에는 포함), 무관 = 목록에는 보이지만 모든 점수와 핵심 근거에서 제외.",
+        "excluded": "반환된 {total}건 중 {n}건은 무관으로 판정해 점수에서 뺐습니다",
     },
 }
 
@@ -1860,10 +2418,13 @@ def _render_component_table(components, labels):
         name = labels["comp_names"].get(component["name"], component["name"])
         basis = labels["basis_text"].get(component["basis_key"], component["basis_key"])
         value = component["value"]
+        shown = _format_component(component, labels)
+        if component.get("status") == "unmeasurable":
+            shown = labels["unmeasurable"].format(value=shown)
         rows.append(
             [
                 name,
-                _format_component(component, labels),
+                shown,
                 "{:.2f}".format(value) if value is not None else "n/a",
                 "{:.2f}".format(component["weight"]),
                 basis,
@@ -1872,6 +2433,18 @@ def _render_component_table(components, labels):
     return _table(
         [labels["signal"], labels["value"], labels["score"], labels["weight"], labels["basis"]], rows
     )
+
+
+def _fit(item, labels):
+    label = item.get("relevance")
+    return labels["fit_labels"].get(label, label) if label else "-"
+
+
+def _source_line(query, labels):
+    line = "_source: `%s`" % query.get("endpoint")
+    if query.get("search_url"):
+        line += " · [%s](%s)" % (labels["open_search"], query["search_url"])
+    return line + "_"
 
 
 def _render_github(block, labels, primary=None):
@@ -1898,14 +2471,15 @@ def _render_github(block, labels, primary=None):
                         "[%s](%s)" % (item["name"], item["url"]),
                         _fmt_int(item["stars"]),
                         (item.get("pushed_at") or "")[:10],
+                        _fit(item, labels),
                         item.get("description") or "",
                     ]
                 )
             lines.extend(
-                _table([labels["repo"], labels["stars"], labels["pushed"], labels["what"]], rows)
+                _table([labels["repo"], labels["stars"], labels["pushed"], labels["fit"], labels["what"]], rows)
             )
         lines.append("")
-        lines.append("_source: `%s`_" % query.get("endpoint"))
+        lines.append(_source_line(query, labels))
         lines.append("")
     return lines
 
@@ -1934,13 +2508,14 @@ def _render_hn(block, labels, primary=None):
                         _fmt_int(item["points"]),
                         _fmt_int(item["comments"]),
                         (item.get("created_at") or "")[:10],
+                        _fit(item, labels),
                     ]
                 )
             lines.extend(
-                _table([labels["story"], labels["points"], labels["comments"], labels["date"]], rows)
+                _table([labels["story"], labels["points"], labels["comments"], labels["date"], labels["fit"]], rows)
             )
         lines.append("")
-        lines.append("_source: `%s`_" % query.get("endpoint"))
+        lines.append(_source_line(query, labels))
         lines.append("")
     return lines
 
@@ -1971,11 +2546,14 @@ def _render_itunes(block, labels):
                         rating,
                         _fmt_int(item.get("ratings")),
                         price,
+                        _fit(item, labels),
                     ]
                 )
-            lines.extend(_table([labels["app"], labels["rating"], labels["ratings"], labels["price"]], rows))
+            lines.extend(
+                _table([labels["app"], labels["rating"], labels["ratings"], labels["price"], labels["fit"]], rows)
+            )
         lines.append("")
-        lines.append("_source: `%s`_" % query.get("endpoint"))
+        lines.append(_source_line(query, labels))
         lines.append("")
     return lines
 
@@ -2054,32 +2632,54 @@ def _key_evidence(report, labels):
     bullets = []
     github = _find_query(sources["github"]["queries"], primary) or {}
     repos = (github.get("items") or []) if github.get("status") == "ok" else []
-    if repos:
-        top = max(repos, key=lambda item: item["stars"])
+    top = _best(repos, lambda item: item["stars"])
+    if top:
         bullets.append(
-            "- %s: [%s](%s) - ★ %s, %s %s"
-            % (labels["top_repo"], top["name"], top["url"], _fmt_int(top["stars"]), labels["pushed"].lower(), (top.get("pushed_at") or "n/a")[:10])
+            "- %s: [%s](%s) - ★ %s, %s %s, %s %s%s"
+            % (labels["top_repo"], top["name"], top["url"], _fmt_int(top["stars"]), labels["pushed"].lower(), (top.get("pushed_at") or "n/a")[:10], labels["fit"].lower(), _fit(top, labels), _gist(top.get("description")))
         )
     apps = []
     for query in sources["appstore"]["queries"]:
         if query.get("status") == "ok":
-            apps.extend((query.get("country"), item) for item in query.get("items") or [])
-    if apps:
-        country, top = max(apps, key=lambda pair: pair[1].get("ratings") or -1)
+            for item in query.get("items") or []:
+                item = dict(item)
+                item["_country"] = query.get("country")
+                apps.append(item)
+    top = _best(apps, lambda item: item.get("ratings") or -1)
+    if top:
         rating = "%.2f" % top["rating"] if top.get("rating") is not None else "n/a"
         bullets.append(
-            "- %s (%s): [%s](%s) - %s %s, %s %s, %s"
-            % (labels["top_app"], (country or "").upper(), _md(top["name"]), top["url"], _fmt_int(top["ratings"]), labels["ratings"].lower(), labels["rating"].lower(), rating, top.get("price_text") or top.get("price"))
+            "- %s (%s): [%s](%s) - %s, %s %s, %s, %s %s%s"
+            % (labels["top_app"], (top.get("_country") or "").upper(), _md(top["name"]), top["url"], labels["n_ratings"].format(n=_fmt_int(top["ratings"])), labels["rating"].lower(), rating, top.get("price_text") or top.get("price"), labels["fit"].lower(), _fit(top, labels), _gist(top.get("description")))
         )
     hn = _find_query(sources["hackernews"]["queries"], primary) or {}
     stories = (hn.get("items") or []) if hn.get("status") == "ok" else []
-    if stories:
-        top = max(stories, key=lambda item: item["points"] + item["comments"])
+    top = _best(stories, lambda item: item["points"] + item["comments"])
+    if top:
         bullets.append(
-            "- %s: [%s](%s) - %s %s, %s %s, %s"
-            % (labels["top_story"], _md(clip(top["title"], 80)), top["hn_url"], _fmt_int(top["points"]), labels["points"].lower(), _fmt_int(top["comments"]), labels["comments"].lower(), (top.get("created_at") or "")[:10])
+            "- %s: [%s](%s) - %s, %s, %s, %s %s"
+            % (labels["top_story"], _md(clip(top["title"], 80)), top["hn_url"], labels["n_points"].format(n=_fmt_int(top["points"])), labels["n_comments"].format(n=_fmt_int(top["comments"])), (top.get("created_at") or "")[:10], labels["fit"].lower(), _fit(top, labels))
         )
     return bullets
+
+
+def _scope_lines(report, labels):
+    scope = report.get("scope") or {}
+    if not scope.get("left_out"):
+        return []
+    words = ", ".join('"%s"' % word for word in scope["left_out"])
+    line = labels["scope"].format(judged=scope["judged"], words=words)
+    if scope.get("niche_on_hold"):
+        line += " " + labels["scope_hold"].format(judged=scope["judged"], words=words)
+    else:
+        line += " " + labels["scope_rows"].format(n=scope.get("niche_rows") or 0, words=words)
+    return ["> " + line, ""]
+
+
+def _gist(description):
+    """First 80 characters of a description, so a reader can judge the row at a glance."""
+    text = clip(description or "", 80)
+    return ' - "%s"' % _md(text) if text else ""
 
 
 def render_markdown(report):
@@ -2131,6 +2731,7 @@ def render_markdown(report):
         )
     )
     lines.append("")
+    lines.extend(_scope_lines(report, labels))
     failed = [SOURCE_LABELS.get(name, name) for name in verdict.get("sources_failed") or []]
     answered = [SOURCE_LABELS.get(name, name) for name in verdict.get("sources_ok") or []]
     lines.append(
@@ -2153,11 +2754,18 @@ def render_markdown(report):
         lines.append("")
         lines.extend(key_lines)
         lines.append("")
-    lines.append("**%s**" % labels["sat_table"].format(score=saturation_text))
+    coverage = verdict.get("coverage") or {}
+    lines.append(
+        "**%s** (%s)"
+        % (labels["sat_table"].format(score=saturation_text), labels["coverage"].format(p=int(round(100 * coverage.get("saturation", 0)))))
+    )
     lines.append("")
     lines.extend(_render_component_table(report["components"]["saturation"], labels))
     lines.append("")
-    lines.append("**%s**" % labels["reality_table"].format(score=reality_text))
+    lines.append(
+        "**%s** (%s)"
+        % (labels["reality_table"].format(score=reality_text), labels["coverage"].format(p=int(round(100 * coverage.get("reality", 0)))))
+    )
     lines.append("")
     lines.extend(_render_component_table(report["components"]["reality"], labels))
     lines.append("")
@@ -2173,6 +2781,15 @@ def render_markdown(report):
     lines.append("## " + labels["sec2"])
     lines.append("")
     sources = report["sources"]
+    lines.append("_" + labels["fit_note"] + "_")
+    lines.append("")
+    for key, name in (("github", "GitHub"), ("hn", "Hacker News"), ("ios", "App Store")):
+        excluded = facts.get("%s_excluded_unrelated" % key)
+        if excluded:
+            total = facts.get("%s_returned" % key)
+            lines.append("- %s: %s" % (name, labels["excluded"].format(n=excluded, total=_fmt_int(total))))
+    if any(facts.get("%s_excluded_unrelated" % key) for key in ("github", "hn", "ios")):
+        lines.append("")
     lines.extend(_render_github(sources["github"], labels, report["baseline"]["keyword"]))
     lines.extend(_render_hn(sources["hackernews"], labels, report["baseline"]["keyword"]))
     lines.extend(_render_itunes(sources["appstore"], labels))
@@ -2210,6 +2827,8 @@ def render_markdown(report):
                 ratings=_fmt_int(facts.get("ios_max_ratings")),
             )
         )
+        if paid == 0:
+            lines.append("  " + labels["ma_paid_note"])
     lines.append(
         "- "
         + labels["ma_github"].format(
@@ -2273,6 +2892,12 @@ def render_markdown(report):
         lines.append("")
         lines.extend(_render_korean_summary(report))
 
+    lines.append("---")
+    lines.append("")
+    lines.append("**%s:** %s" % (labels["next_step"], labels["next"].get(tier, labels["next"]["UNKNOWN"])))
+    lines.append("")
+    lines.append("_%s_" % labels["agent_hint"])
+
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -2303,7 +2928,8 @@ def _render_korean_summary(report):
         % (
             _fmt_int(facts.get("ios_app_count")),
             _fmt_int(facts.get("ios_max_ratings")),
-            _fmt_int(facts.get("ios_paid_apps")),
+            _fmt_int(facts.get("ios_paid_apps"))
+            + (" (구독 앱이 가려져 수익화는 측정 불가)" if facts.get("ios_paid_apps") == 0 else ""),
         ),
         "- 확인 못 한 곳: Product Hunt·Disquiet·BetaList·TAAFT·Flippa·Acquire.com·fello (무료 API 없음 → 수동 확인 목록)",
         "",
@@ -2338,6 +2964,7 @@ def render_text(report):
         )
     )
     lines.append('%s: "%s"' % (labels["baseline"], report["baseline"]["keyword"]))
+    lines.extend(line[2:] for line in _scope_lines(report, labels) if line)
     lines.append("")
 
     github = _find_query(sources["github"]["queries"], report["baseline"]["keyword"])
@@ -2426,6 +3053,16 @@ def parse_args(argv):
         default=DEFAULT_MAX_KEYWORDS,
         help="How many extracted keywords to search (default 3, max 5).",
     )
+    parser.add_argument(
+        "--deadline",
+        type=float,
+        default=None,
+        help="Total seconds for the whole run. Requests that would start later are skipped and the report is built from what answered.",
+    )
+    parser.add_argument(
+        "--cache-dir",
+        help="Reuse successful API answers younger than 15 minutes from this directory (off by default). Helps re-runs stay under GitHub's limit.",
+    )
     parser.add_argument("--dev", dest="dev", action="store_true", default=None, help="Force npm/PyPI name checks.")
     parser.add_argument(
         "--no-dev", dest="dev", action="store_false", help="Skip npm/PyPI checks even if the idea looks technical."
@@ -2434,38 +3071,60 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
-def main(argv=None):
-    args = parse_args(argv)
+def prepare_inputs(idea, keywords=None, max_keywords=DEFAULT_MAX_KEYWORDS, timeout=DEFAULT_TIMEOUT, limit=DEFAULT_LIMIT, deadline=None, note=None):
+    """Validate options and derive (idea, keywords) exactly as the CLI does.
 
-    idea = " ".join((args.idea or "").split())
-    if args.keywords:
-        keywords = split_keywords(args.keywords)
+    keywords: a "a,b" string or a list, or None to extract from the idea.
+    note: optional callable(str) for non-fatal notes. Raises InputError.
+    Shared by main() and the MCP server so both read input the same way.
+    """
+    idea = " ".join((idea or "").split())
+    if keywords:
+        keywords = split_keywords(keywords if isinstance(keywords, str) else ",".join(keywords))
         if len(keywords) > MAX_KEYWORDS_CAP:
             # Each keyword costs one GitHub search; 10/min is the unauthenticated limit.
-            _emit(
-                "note: using the first %d of %d keywords (GitHub allows 10 searches/minute)\n"
-                % (MAX_KEYWORDS_CAP, len(keywords)),
-                sys.stderr,
-            )
+            if note:
+                note(
+                    "note: using the first %d of %d keywords (GitHub allows 10 searches/minute)"
+                    % (MAX_KEYWORDS_CAP, len(keywords))
+                )
             keywords = keywords[:MAX_KEYWORDS_CAP]
         if not idea:
             idea = ", ".join(keywords)
     else:
         if not idea:
-            _emit("error: give an idea in quotes, or --keywords \"a,b\"\n", sys.stderr)
-            return 2
-        keywords = extract_keywords(idea, max(1, min(MAX_KEYWORDS_CAP, args.max_keywords)))
+            raise InputError('give an idea in quotes, or --keywords "a,b"')
+        keywords = extract_keywords(idea, max(1, min(MAX_KEYWORDS_CAP, max_keywords)))
 
     if not keywords:
-        _emit("error: no searchable keyword could be extracted; pass --keywords\n", sys.stderr)
-        return 2
-    if args.timeout <= 0:
-        _emit("error: --timeout must be greater than 0\n", sys.stderr)
-        return 2
-    if args.limit < 1 or args.limit > 20:
-        _emit("error: --limit must be between 1 and 20\n", sys.stderr)
+        raise InputError("no searchable keyword could be extracted; pass --keywords")
+    if timeout <= 0:
+        raise InputError("--timeout must be greater than 0")
+    if limit < 1 or limit > 20:
+        raise InputError("--limit must be between 1 and 20")
+    if deadline is not None and deadline <= 0:
+        raise InputError("--deadline must be greater than 0")
+    return idea, keywords
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    try:
+        idea, keywords = prepare_inputs(
+            args.idea,
+            args.keywords,
+            args.max_keywords,
+            args.timeout,
+            args.limit,
+            args.deadline,
+            note=lambda message: _emit(message + "\n", sys.stderr),
+        )
+    except InputError as exc:
+        _emit("error: %s\n" % exc, sys.stderr)
         return 2
 
+    CACHE["dir"] = os.path.expanduser(args.cache_dir) if args.cache_dir else None
+    CACHE["hits"] = 0
     try:
         report = build_report(
             idea,
@@ -2474,6 +3133,9 @@ def main(argv=None):
             timeout=args.timeout,
             limit=args.limit,
             dev=args.dev,
+            # Progress goes to stderr so --json on stdout stays parseable.
+            progress=lambda message: _emit("[idea-reality-check] %s\n" % message, sys.stderr),
+            deadline=args.deadline,
         )
     except InputError as exc:
         _emit("error: %s\n" % exc, sys.stderr)
