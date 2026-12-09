@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed (scoring)
+- An app whose name ends in "game" is dropped as a game even when it matches the query exactly; "Game Plan Daily Planner" stays because "game" there modifies "plan".
+- App names split on any symbol except "&" and "'", so "Inventory Game. Cafe", "Inventory Game! Cafe" and names with emoji are read per part.
+- "game" may be followed by a game-store tail or a number and still name a game: "Cafe Game Simulator", "Cooking Games for Kids", "Cafe Game 2".
+
 ## 1.2.2 — 2026-12-09
 
 ### Fixed (scoring)
