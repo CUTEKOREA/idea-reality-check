@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.2 — 2026-12-09
 
 ### Fixed (scoring)
 - An App Store app counts as a game by its name only when a part of the name ends in "game" ("Cafe- Cooking Game"). "Game Plan Planner", where "game" modifies the head word, is no longer dropped as a game when it only partly matches the query.
