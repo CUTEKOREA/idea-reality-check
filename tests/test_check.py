@@ -1656,6 +1656,20 @@ class GameAppTests(unittest.TestCase):
         self.assertEqual(report["sources"]["appstore"]["queries"][0]["items"][0]["relevance"], "direct")
         self.assertEqual(report["facts"]["ios_max_ratings"], 12000)
 
+    def test_game_as_a_modifier_does_not_make_a_game(self):
+        for name in ("Super Panda Cafe- Cooking Game", "Cafe Games", "카페 게임: 타이쿤", "My Cafe (Gaming)"):
+            self.assertTrue(check._named_game(name), name)
+        for name in ("Game Plan Planner", "Gameday Tracker", "게임 플래너", "Endgame: Daily Planner"):
+            self.assertFalse(check._named_game(name), name)
+
+        def itunes(keyword, timeout=None, country="us", limit=20):
+            item = ios_item(name="Game Plan Planner", ratings=12000)
+            item.update(genre="Productivity", description="Plan your week")
+            return ok_query("itunes", keyword, 1, [item], country=country)
+        with FakeProviders(itunes=itunes):
+            report = check.build_report("daily planner", ["daily planner"], lang="en", timeout=5)
+        self.assertNotEqual(report["sources"]["appstore"]["queries"][0]["items"][0]["relevance"], "unrelated")
+
     def test_plural_function_words_and_particles_read_the_same(self):
         label = lambda name, phrase: check.classify_relevance(name, "", phrase, phrase)[0]
         self.assertEqual(label("Habit Streaks", "habit tracker"), label("Habit Streaks", "habit trackers"))

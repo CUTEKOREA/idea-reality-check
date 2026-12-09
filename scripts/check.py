@@ -997,6 +997,19 @@ def _row_text(source: str, item):
 
 GAME_GENRES = ("Games", "게임")
 _GAME_WORDS = re.compile(r"\bgam(e|es|ing)\b|게임", re.IGNORECASE)
+_NAME_SEGMENTS = re.compile(r"[-–—:|()\[\],·/]+")
+
+
+def _named_game(name):
+    """True when a part of the app name ends in "game": "Cafe- Cooking Game", not "Game Plan Planner".
+
+    Noun phrases are head-final in English and Korean, so "game" leading a phrase is a modifier.
+    """
+    for segment in _NAME_SEGMENTS.split(name or ""):
+        words = re.findall(r"\w+", segment)
+        if words and (words[-1].lower() in ("game", "games", "gaming") or words[-1].endswith("게임")):
+            return True
+    return False
 
 
 def annotate_relevance(queries, idea: str):
@@ -1009,7 +1022,7 @@ def annotate_relevance(queries, idea: str):
         for item in query.get("items") or []:
             name, text = _row_text(source, item)
             label, reason = classify_relevance(name, text, query.get("keyword") or "", idea)
-            named_game = label != "direct" and _GAME_WORDS.search(item.get("name") or "")
+            named_game = label != "direct" and _named_game(item.get("name"))
             if source == "itunes" and not about_games and (item.get("genre") in GAME_GENRES or named_game):
                 # "cafe inventory" returns cafe-management games with tens of thousands of ratings;
                 # some file under Education or Entertainment but say "Game" in the name.
