@@ -5,6 +5,8 @@ Nothing leaves the machine; any URL not listed here fails the test loudly.
 
 import io
 import json
+import os
+import time
 import urllib.request
 from email.message import Message
 
@@ -37,8 +39,13 @@ class _Response(io.BytesIO):
         return False
 
 
+DELAY = float(os.environ.get("MCP_FAKE_DELAY", "0"))  # seconds per request, to test a slow run
+
+
 def _urlopen(request, timeout=None):
     url = request.full_url
+    if DELAY:
+        time.sleep(DELAY)
     for host, payload in ANSWERS.items():
         if host in url:
             return _Response(payload)

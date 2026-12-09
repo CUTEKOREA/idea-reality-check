@@ -76,7 +76,7 @@ python3 .agents/skills/idea-reality-check/scripts/check.py --version   # 확인:
 
 ### MCP 서버로 쓰기
 
-`scripts/mcp_server.py`는 같은 점검을 MCP(stdio, 표준 라이브러리만)로 제공합니다. 도구는 `check_idea` 하나(`idea`, `keywords`, `lang`, `timeout`, `limit`, `max_keywords`, `dev`, `deadline`)이고, `--json`과 같은 보고서를 `structuredContent`로, 짧은 요약을 텍스트로 돌려줍니다. `/path/to/idea-reality-check`는 복제한 위치로 바꾸세요.
+`scripts/mcp_server.py`는 같은 점검을 MCP(stdio, 표준 라이브러리만)로 제공합니다. 도구는 `check_idea` 하나(`idea`, `keywords`, `lang`, `detail`, `timeout`, `limit`, `max_keywords`, `dev`, `deadline`)입니다. 기본 `structuredContent`는 요약본(판정·점수·경고·질의별 관련 상위 3행)이라 1만 토큰 넘던 응답이 수천 토큰으로 줄고, `detail: "full"`이면 `--json`과 같은 전체 보고서를 줍니다. 한국어 아이디어는 `lang`을 주지 않아도 한국 App Store를 찾습니다. 점검은 작업 스레드에서 하나씩 돌아 실행 중에도 `ping`과 취소(`notifications/cancelled`)에 답하고, `progressToken`을 준 요청에는 진행 알림(`notifications/progress`)을 보냅니다. 같은 세션에서는 응답을 15분 캐시합니다. `/path/to/idea-reality-check`는 복제한 위치로 바꾸세요.
 
 Claude Code ([문서](https://code.claude.com/docs/en/mcp)):
 

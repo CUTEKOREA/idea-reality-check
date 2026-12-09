@@ -16,6 +16,18 @@ Scores for the same idea differ from 1.1.0: rows judged unrelated no longer coun
 - **MCP server** `scripts/mcp_server.py` (stdio, standard library only): tool `check_idea` returns the `--json` report as `structuredContent` plus the text summary. Setup for Claude Code, Cursor and Codex in the README.
 - `verdict.coverage`: share of each score's weight that was measured; confidence cannot be `high` below 75%.
 - `prepare_inputs()`: input handling shared by the CLI and the MCP server.
+- MCP `detail` argument: `summary` (default; top 3 relevant rows per query plus the row behind each quoted maximum of stars, ratings and points: 12 KB instead of 47 KB for "menu planner for couples") or `full` (identical to `--json`). Manual checks keep their `record` fields. The text fallback now lists the top App Store and Hacker News rows and no longer ends with CLI flags.
+- MCP server runs checks on a worker thread: `ping` and `notifications/cancelled` are answered during a run (cancel works while queued, between requests, and during the GitHub rate-limit wait), and `params._meta.progressToken` gets `notifications/progress`. Answers are cached for 15 minutes per session. JSON-RPC batches are accepted (MCP 2025-03-26).
+- MCP: a Korean idea or keyword defaults to `lang: ko`.
+
+### Fixed (MCP server)
+- A non-UTF-8 locale (Windows pipes use the code page, e.g. cp949) crashed the server on the first Korean line; stdin and stdout are now UTF-8.
+- `timeout: 1e309` or `NaN` produced `Infinity`/`NaN` in the reply, which strict JSON parsers reject; non-finite numbers are input errors and replies are written with `allow_nan=False`.
+- `null` arguments raised an internal error (`-32603`); they now mean "use the default". Ideas over 1,000 characters and keywords over 120 are refused; `timeout` is capped at 60 s and `deadline` at 600 s.
+- `cache_hits` and the cache warning count only the current check, not the whole MCP session.
+- A `notifications/cancelled` whose `requestId` is not a string or integer is ignored (`true` used to cancel request `1`).
+- Envelope errors: `{}`, ids that are not a string or integer, non-object `params`, `initialize` without `protocolVersion`, and non-object `arguments` get JSON-RPC errors instead of silence or a tool result. Error texts name arguments (`limit`), not CLI flags (`--limit`).
+- The tool description promised 5-30 seconds; it now says up to about 2 minutes when a source times out or GitHub's rate limit needs a wait, and that `limit` applies to GitHub and npm rows.
 
 ### Changed
 - **0 paid apps is not measurable**, not zero monetization: free apps with in-app subscriptions also report price 0. The monetization component is `null`, its weight moves to the other reality signals, and the limits section says so.

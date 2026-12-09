@@ -162,6 +162,15 @@ class FakeProviders:
         return self.stack.__exit__(*exc)
 
 
+_REAL_BUILD_REPORT = check.build_report
+
+
+def fake_report(idea, keywords):
+    """A real report built from the fake providers (unaffected by patches of build_report)."""
+    with FakeProviders():
+        return _REAL_BUILD_REPORT(idea, keywords, lang="en", timeout=5)
+
+
 # ---------------------------------------------------------------------------
 # Text and keyword handling
 # ---------------------------------------------------------------------------
@@ -782,6 +791,24 @@ class RateLimitAndCacheTests(unittest.TestCase):
         self.assertEqual(calls, ["receipt tracker", "receipt tracker", "receipt"])
         self.assertEqual(report["sources"]["github"]["status"], "ok")
 
+    def test_rate_limit_wait_goes_through_the_sleep_hook(self):
+        # The MCP server passes a sleep that a cancellation interrupts by raising.
+        def github(keyword, *args, **kwargs):
+            query = failed_query("rate_limited", "github", keyword, "HTTP 403 rate limited")
+            query["retry_wait"] = 12
+            return query
+
+        class Interrupted(Exception):
+            pass
+
+        def sleep(seconds):
+            raise Interrupted(seconds)
+
+        with FakeProviders(github=github), mock.patch.object(check.time, "sleep", side_effect=AssertionError):
+            with self.assertRaises(Interrupted) as caught:
+                check.build_report("AI receipt tracker", ["receipt tracker"], lang="en", timeout=5, sleep=sleep)
+        self.assertEqual(caught.exception.args, (13,))
+
     def test_github_does_not_wait_longer_than_the_cap_or_twice(self):
         def github(keyword, *args, **kwargs):
             query = failed_query("rate_limited", "github", keyword, "HTTP 403 rate limited")
@@ -1338,10 +1365,11 @@ class EvalCasesTests(unittest.TestCase):
 class McpServerTests(unittest.TestCase):
     """A real subprocess speaking newline-delimited JSON-RPC over stdio; urlopen is faked inside it."""
 
-    def _session(self, messages):
+    def _session(self, messages, extra_env=None):
         import subprocess
 
         env = dict(os.environ)
+        env.update(extra_env or {})
         env["PYTHONPATH"] = os.pathsep.join([os.path.join(ROOT, "tests"), os.path.join(ROOT, "scripts")])
         env.pop("GITHUB_TOKEN", None)
         code = "import mcp_fake_network, mcp_server, sys; sys.exit(mcp_server.serve())"
@@ -1351,7 +1379,20 @@ class McpServerTests(unittest.TestCase):
         )
         self.assertEqual(done.returncode, 0, done.stderr.decode("utf-8", "replace"))
         lines = done.stdout.decode("utf-8").splitlines()
-        return [json.loads(line) for line in lines], done.stderr.decode("utf-8")
+
+        def strict(constant):
+            raise ValueError("non-JSON constant %s" % constant)
+
+        return [json.loads(line, parse_constant=strict) for line in lines], done.stderr.decode("utf-8")
+
+    def _call(self, request_id, arguments, meta=None):
+        params = {"name": "check_idea", "arguments": arguments}
+        if meta:
+            params["_meta"] = meta
+        return {"jsonrpc": "2.0", "id": request_id, "method": "tools/call", "params": params}
+
+    def _by_id(self, replies):
+        return {reply["id"]: reply for reply in replies if isinstance(reply, dict) and "id" in reply}
 
     def test_initialize_list_call_round_trip(self):
         replies, stderr = self._session([
@@ -1390,8 +1431,209 @@ class McpServerTests(unittest.TestCase):
         self.assertEqual(replies[2]["error"]["code"], -32601)
         self.assertEqual(replies[3]["error"]["code"], -32602)
         self.assertTrue(replies[4]["result"]["isError"])
-        self.assertIn("--limit", replies[4]["result"]["content"][0]["text"])
+        self.assertIn("limit must be between 1 and 20", replies[4]["result"]["content"][0]["text"])
+        self.assertNotIn("--", replies[4]["result"]["content"][0]["text"])
         self.assertEqual(replies[5]["result"], {})
+
+
+    def test_summary_is_default_and_full_has_every_row(self):
+        replies, _ = self._session([
+            self._call(1, {"idea": "menu planner for couples", "keywords": ["menu planner"]}),
+            self._call(2, {"idea": "menu planner for couples", "keywords": ["menu planner"], "detail": "full"}),
+        ])
+        by_id = self._by_id(replies)
+        summary = by_id[1]["result"]["structuredContent"]
+        full = by_id[2]["result"]["structuredContent"]
+        self.assertEqual(summary["detail"], "summary")
+        self.assertNotIn("components", summary)
+        self.assertEqual(summary["verdict"], full["verdict"])
+        self.assertLessEqual(max(len(q["items"]) for q in summary["sources"]["github"]["queries"]), 3)
+        self.assertIn("components", full)
+        self.assertIn("items", full["sources"]["github"]["queries"][0])
+        text = by_id[1]["result"]["content"][0]["text"]
+        self.assertIn("https://apps.apple.com/app/id9", text)  # App Store row is in the text fallback too
+        self.assertNotIn("--json", text)
+
+    def test_input_validation_never_leaks_internal_errors(self):
+        replies, _ = self._session([
+            '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"check_idea","arguments":{"idea":"menu planner","timeout":1e309}}}',
+            '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"check_idea","arguments":{"idea":"menu planner","timeout":NaN}}}',
+            self._call(3, {"idea": "menu planner", "keywords": ["menu planner"], "timeout": None, "limit": None}),
+            self._call(4, {"idea": "x" * 1001}),
+            self._call(5, {"idea": "menu planner", "max_keywords": 99}),
+            self._call(6, {"idea": ""}),
+        ])
+        by_id = self._by_id(replies)
+        for request_id in (1, 2, 4, 5, 6):
+            self.assertTrue(by_id[request_id]["result"]["isError"], by_id[request_id])
+        self.assertIn("finite", by_id[1]["result"]["content"][0]["text"])
+        self.assertFalse(by_id[3]["result"]["isError"])  # null means "use the default"
+        self.assertEqual(by_id[3]["result"]["structuredContent"]["input"]["timeout"], check.DEFAULT_TIMEOUT)
+
+    def test_envelope_errors_batches_and_initialize(self):
+        replies, _ = self._session([
+            "{}",
+            {"jsonrpc": "2.0", "id": None, "method": "ping"},
+            {"jsonrpc": "2.0", "id": True, "method": "ping"},
+            {"jsonrpc": "2.0", "id": 3, "method": "ping", "params": False},
+            {"jsonrpc": "2.0", "id": 4, "method": "initialize"},
+            {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "check_idea", "arguments": [1]}},
+            [{"jsonrpc": "2.0", "id": 6, "method": "ping"}, {"jsonrpc": "2.0", "id": 7, "method": "ping"}],
+            [{"jsonrpc": "2.0", "method": "notifications/initialized"}],
+            "[]",
+        ])
+        self.assertEqual([r["error"]["code"] for r in replies[:3]], [-32600, -32600, -32600])
+        self.assertEqual(replies[3]["error"]["code"], -32602)
+        self.assertEqual(replies[4]["error"]["code"], -32602)
+        self.assertEqual(replies[5]["error"]["code"], -32602)
+        self.assertEqual([r["id"] for r in replies[6]], [6, 7])  # batch answered as an array
+        self.assertEqual(replies[7]["error"]["code"], -32600)  # the notification-only batch got nothing; "[]" is an error
+        self.assertEqual(len(replies), 8)
+
+    def test_ping_and_cancel_are_handled_while_a_check_runs(self):
+        replies, _ = self._session([
+            self._call(1, {"idea": "menu planner", "keywords": ["menu planner"]}, {"progressToken": "p1"}),
+            {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+            self._call(3, {"idea": "menu planner", "keywords": ["menu planner"]}),
+            {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 3}},
+            {"jsonrpc": "2.0", "id": 4, "method": "ping"},
+        ], {"MCP_FAKE_DELAY": "0.3"})
+        ids = [r.get("id") for r in replies if "id" in r]
+        self.assertLess(ids.index(2), ids.index(1))  # ping did not wait for the running check
+        self.assertLess(ids.index(4), ids.index(1))
+        self.assertNotIn(3, ids)  # cancelled before it started: no response
+        progress = [r for r in replies if r.get("method") == "notifications/progress"]
+        self.assertTrue(progress)
+        self.assertEqual({p["params"]["progressToken"] for p in progress}, {"p1"})
+        self.assertEqual([p["params"]["progress"] for p in progress], sorted(p["params"]["progress"] for p in progress))
+
+    def test_korean_idea_defaults_to_korean_storefront(self):
+        replies, _ = self._session([self._call(1, {"idea": "프리랜서 경비 정리", "keywords": ["경비 정리"]})])
+        self.assertEqual(replies[0]["result"]["structuredContent"]["input"]["lang"], "ko")
+
+    def test_survives_a_non_utf8_locale(self):
+        replies, _ = self._session(
+            [self._call(1, {"idea": "프리랜서 경비 정리", "keywords": ["경비 정리"]}), {"jsonrpc": "2.0", "id": 2, "method": "ping"}],
+            {"PYTHONIOENCODING": "ascii", "PYTHONUTF8": "0"},
+        )
+        by_id = self._by_id(replies)
+        self.assertEqual(by_id[1]["result"]["structuredContent"]["input"]["idea"], "프리랜서 경비 정리")
+        self.assertEqual(by_id[2]["result"], {})
+
+
+class McpServerThreadTests(unittest.TestCase):
+    """The server in-process with a controllable build_report, so timing is synchronized, not slept."""
+
+    def setUp(self):
+        import threading
+        import mcp_server
+
+        self.mcp = mcp_server
+        self.threading = threading
+        self.out = []
+        self.written = threading.Condition()
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+        def write(payload):
+            with self.written:
+                self.out.append(payload)
+                self.written.notify_all()
+
+        def build_report(idea, keywords, progress=None, sleep=None, **kwargs):
+            self.started.set()
+            self.release.wait(5)
+            progress("GitHub \"%s\": ok" % keywords[0])  # a cancelled run stops here
+            return fake_report(idea, keywords)
+
+        patches = [
+            mock.patch.object(mcp_server, "_write", write),
+            mock.patch.object(mcp_server, "log", lambda message: None),
+            mock.patch.object(check, "build_report", build_report),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.server = mcp_server.Server()
+
+    def _send(self, message):
+        self.server.feed(json.dumps(message))
+
+    def _wait_for(self, predicate):
+        with self.written:
+            self.assertTrue(self.written.wait_for(lambda: predicate(self.out), 5), self.out)
+
+    def _ids(self):
+        ids = []
+        for payload in self.out:
+            for reply in payload if isinstance(payload, list) else [payload]:
+                if "id" in reply:
+                    ids.append(reply["id"])
+        return ids
+
+    def _call(self, request_id):
+        return {"jsonrpc": "2.0", "id": request_id, "method": "tools/call",
+                "params": {"name": "check_idea", "arguments": {"keywords": ["menu planner"]}}}
+
+    def test_cancel_reaches_a_running_check_and_ping_does_not_wait(self):
+        self._send(self._call(1))
+        self.assertTrue(self.started.wait(5))  # the check is running on the worker
+        self._send({"jsonrpc": "2.0", "id": 2, "method": "ping"})
+        self._wait_for(lambda out: any(r.get("id") == 2 for r in out if isinstance(r, dict)))
+        self._send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}})
+        self.release.set()
+        self.server.close()
+        self.assertEqual(self._ids(), [2])  # the running check was cancelled: no response
+
+    def test_malformed_cancel_is_ignored(self):
+        self._send(self._call(1))
+        self.assertTrue(self.started.wait(5))
+        self._send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": True}})
+        self.release.set()
+        self.server.close()
+        self.assertEqual(self._ids(), [1])
+
+    def test_batch_with_a_check_runs_on_the_worker(self):
+        self._send(self._call(1))
+        self.assertTrue(self.started.wait(5))
+        self.server.feed(json.dumps([self._call(2), {"jsonrpc": "2.0", "id": 3, "method": "ping"}]))
+        self._send({"jsonrpc": "2.0", "id": 4, "method": "ping"})
+        self._wait_for(lambda out: any(isinstance(r, dict) and r.get("id") == 4 for r in out))
+        self.release.set()
+        self.server.close()
+        self.assertEqual(self._ids(), [4, 1, 2, 3])
+        self.assertIsInstance(self.out[-1], list)
+
+
+class McpSummaryTests(unittest.TestCase):
+    def test_summary_keeps_the_row_behind_each_maximum(self):
+        import mcp_server
+
+        apps = [{"name": "app%d" % n, "url": "https://apps.apple.com/app/id%d" % n, "ratings": r, "relevance": "direct"}
+                for n, r in enumerate([1, 2, 3, 987654])]
+        report = fake_report("menu planner", ["menu planner"])
+        report["sources"]["appstore"]["queries"][0]["items"] = apps
+        summary = mcp_server.summarize(report)
+        urls = [item["url"] for item in summary["sources"]["appstore"]["queries"][0]["items"]]
+        self.assertIn("https://apps.apple.com/app/id3", urls)
+        self.assertIn("https://apps.apple.com/app/id3", mcp_server.summary_text(report))
+        self.assertIn("record", summary["manual_checks"][0])
+
+    def test_cache_hits_are_counted_per_check(self):
+        import mcp_server
+
+        plan = mcp_server.parse_arguments({"keywords": ["menu planner"]})
+        check.CACHE["hits"] = 3  # left over from an earlier check in the session
+        with FakeProviders():
+            result = mcp_server.run_check(plan, say=lambda message: None)
+        self.assertEqual(result["structuredContent"]["input"]["cache_hits"], 0)
+
+    def test_huge_integers_are_input_errors(self):
+        import mcp_server
+
+        for value in (10 ** 400, 1e309, float("nan")):
+            with self.assertRaises(check.InputError):
+                mcp_server.parse_arguments({"idea": "menu planner", "timeout": value})
 
 
 # ---------------------------------------------------------------------------
@@ -1425,6 +1667,7 @@ class CompatibilityTests(unittest.TestCase):
         allowed = {
             "__future__", "argparse", "http", "json", "math", "os", "re", "socket", "sys",
             "time", "unicodedata", "urllib", "datetime", "hashlib", "check",
+            "atexit", "queue", "shutil", "tempfile", "threading",
         }
         self.assertEqual(modules - allowed, set())
 

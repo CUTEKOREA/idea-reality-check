@@ -107,7 +107,7 @@ and base the answer on that JSON. Never invent competitors, star counts, or pric
 
 ### As an MCP server
 
-`scripts/mcp_server.py` serves the same check over MCP (stdio, standard library only). It exposes one tool, `check_idea` (`idea`, `keywords`, `lang`, `timeout`, `limit`, `max_keywords`, `dev`, `deadline`), which returns the `--json` report in `structuredContent` plus the short text summary. Replace `/path/to/idea-reality-check` with where you cloned it.
+`scripts/mcp_server.py` serves the same check over MCP (stdio, standard library only). It exposes one tool, `check_idea` (`idea`, `keywords`, `lang`, `detail`, `timeout`, `limit`, `max_keywords`, `dev`, `deadline`). By default `structuredContent` is a summary: verdict, scores, warnings and the top 3 relevant rows per query, a few thousand tokens instead of 10,000+; `detail: "full"` returns the same report as `--json`. A Korean idea searches the KR App Store unless `lang` is given. Checks run one at a time on a worker thread, so `ping` and `notifications/cancelled` are answered during a run, and a request with a `progressToken` gets `notifications/progress`. Answers are cached for 15 minutes per session. Replace `/path/to/idea-reality-check` with where you cloned it.
 
 **Claude Code** ([docs](https://code.claude.com/docs/en/mcp)):
 
@@ -218,7 +218,7 @@ python3 evals/run_evals.py                 # 22 real ideas + 10 fit rows (offlin
 python3 evals/run_evals.py --live          # the same 22 ideas against the live APIs: baseline + tier band
 ```
 
-The unit tests mock every HTTP call (403/429 rate limits including GitHub's secondary and abuse limits, 404, 5xx retries, timeouts, truncated bodies, invalid JSON, 200 responses missing their result list or per-app price and rating fields) and cover the full pipeline from a fake `urlopen`, scores that land exactly on 75.0/74.9, 55.0/54.9 and 30.0/29.9, fit labels, rate-limit backoff, the cache, `--deadline`, an MCP round trip with the server in a subprocess, Korean particle and verb handling, both report languages, CLI exit codes, and Python 3.9 syntax.
+The unit tests mock every HTTP call (403/429 rate limits including GitHub's secondary and abuse limits, 404, 5xx retries, timeouts, truncated bodies, invalid JSON, 200 responses missing their result list or per-app price and rating fields) and cover the full pipeline from a fake `urlopen`, scores that land exactly on 75.0/74.9, 55.0/54.9 and 30.0/29.9, fit labels, rate-limit backoff, the cache, `--deadline`, MCP sessions with the server in a subprocess (summary and full results, input and envelope errors, batches, ping and cancel during a run, a non-UTF-8 locale), Korean particle and verb handling, both report languages, CLI exit codes, and Python 3.9 syntax.
 
 [`evals/cases.json`](evals/cases.json) holds 22 real ideas: English and Korean, consumer, developer tool, B2B, red ocean and niche. Each case fixes the first keyword, phrases that must appear, phrases that must not (glued across a gap or a mangled particle), and the tiers a sane reading allows; `relevance_cases` pins the fit label of real returned rows (including the read-receipt false friend). The offline half also runs inside the unit suite. `--live` paces itself under GitHub's limit when `GITHUB_TOKEN` is not set.
 

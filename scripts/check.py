@@ -1770,6 +1770,7 @@ def build_report(
     github_token=None,
     progress=None,
     deadline=None,
+    sleep=None,
 ):
     """Gather evidence and assemble the full report dictionary.
 
@@ -1778,6 +1779,8 @@ def build_report(
     deadline: optional total seconds for the whole run; requests that would
     start after it are not sent and are marked "deadline", and the report is
     built from whatever answered.
+    sleep: optional callable(seconds) for the one GitHub rate-limit wait
+    (the MCP server passes one that a cancellation can interrupt).
     """
     candidates = [keyword for keyword in keywords if keyword]
     if not candidates:
@@ -1837,7 +1840,7 @@ def build_report(
             # One wait for the reset the API announced, then one retry; never a loop.
             backed_off = True
             say("GitHub rate limited; waiting %ds for the reset, then retrying once" % int(math.ceil(wait)))
-            time.sleep(wait + 1)
+            (sleep or time.sleep)(wait + 1)
             result = call("github", github_query, kw, limit, github_token)
             result["after_backoff"] = True
         gh_queries.append(result)
