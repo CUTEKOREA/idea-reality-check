@@ -1657,9 +1657,12 @@ class GameAppTests(unittest.TestCase):
         self.assertEqual(report["facts"]["ios_max_ratings"], 12000)
 
     def test_game_as_a_modifier_does_not_make_a_game(self):
-        for name in ("Super Panda Cafe- Cooking Game", "Cafe Games", "카페 게임: 타이쿤", "My Cafe (Gaming)"):
+        for name in ("Super Panda Cafe- Cooking Game", "Cafe Games", "카페 게임: 타이쿤", "My Cafe (Gaming)",
+                     "Inventory Game. Cafe", "Inventory Game! Cafe", "재고 미니게임~카페", "Inventory Game 🎮 Cafe",
+                     "Cafe Game Simulator", "Cooking Games for Kids", "Cafe Game 2"):
             self.assertTrue(check._named_game(name), name)
-        for name in ("Game Plan Planner", "Gameday Tracker", "게임 플래너", "Endgame: Daily Planner"):
+        for name in ("Game Plan Planner", "Gameday Tracker", "게임 플래너", "Endgame: Daily Planner",
+                     "Game Day Tracker & Planner", "Games & Puzzles Planner", None, ""):
             self.assertFalse(check._named_game(name), name)
 
         def itunes(keyword, timeout=None, country="us", limit=20):
@@ -1669,6 +1672,17 @@ class GameAppTests(unittest.TestCase):
         with FakeProviders(itunes=itunes):
             report = check.build_report("daily planner", ["daily planner"], lang="en", timeout=5)
         self.assertNotEqual(report["sources"]["appstore"]["queries"][0]["items"][0]["relevance"], "unrelated")
+
+    def test_a_game_name_is_dropped_even_when_its_description_matches(self):
+        def itunes(keyword, timeout=None, country="us", limit=20):
+            named = ios_item(name="Super Panda Cafe- Cooking Game", ratings=20000)
+            named.update(genre="Education", description="Cafe inventory activities")
+            genre = ios_item(name="Cafe Inventory", ratings=30000)
+            genre.update(genre="Games", description="Cafe inventory")
+            return ok_query("itunes", keyword, 2, [named, genre], country=country)
+        with FakeProviders(itunes=itunes):
+            report = check.build_report("cafe inventory app", ["cafe inventory"], lang="en", timeout=5)
+        self.assertEqual([i["relevance"] for i in report["sources"]["appstore"]["queries"][0]["items"]], ["unrelated", "unrelated"])
 
     def test_plural_function_words_and_particles_read_the_same(self):
         label = lambda name, phrase: check.classify_relevance(name, "", phrase, phrase)[0]
