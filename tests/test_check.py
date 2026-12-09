@@ -1611,6 +1611,27 @@ class McpServerThreadTests(unittest.TestCase):
         self.assertIsInstance(self.out[-1], list)
 
 
+class GameAppTests(unittest.TestCase):
+    def _itunes(self, keyword, timeout=None, country="us", limit=20):
+        game = ios_item(name="Cafeland - Restaurant Cooking", ratings=37728)
+        game["genre"] = "Games"
+        tool = ios_item(name="Cafe Inventory Pro", ratings=4)
+        return ok_query("itunes", keyword, 2, [game, tool], country=country)
+
+    def test_games_do_not_count_for_an_app_idea(self):
+        with FakeProviders(itunes=self._itunes):
+            report = check.build_report("cafe inventory app", ["cafe inventory"], lang="en", timeout=5)
+        items = report["sources"]["appstore"]["queries"][0]["items"]
+        self.assertEqual([i["relevance"] for i in items][0], "unrelated")
+        self.assertIn("game", items[0]["relevance_reason"])
+        self.assertNotEqual(report["facts"]["ios_max_ratings"], 37728)
+
+    def test_games_count_when_the_idea_is_a_game(self):
+        with FakeProviders(itunes=self._itunes):
+            report = check.build_report("cafe management game", ["cafe game"], lang="en", timeout=5)
+        self.assertNotEqual(report["sources"]["appstore"]["queries"][0]["items"][0]["relevance"], "unrelated")
+
+
 class KoreanBaselineTests(unittest.TestCase):
     """GitHub and HN barely index Korean, so the KR App Store decides; another phrase can dwarf the baseline."""
 

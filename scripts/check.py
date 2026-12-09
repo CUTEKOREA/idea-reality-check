@@ -967,14 +967,24 @@ def _row_text(source: str, item):
     )
 
 
+GAME_GENRES = ("Games", "게임")
+_GAME_WORDS = re.compile(r"\bgam(e|es|ing)\b|게임", re.IGNORECASE)
+
+
 def annotate_relevance(queries, idea: str):
     """Tag every returned row in place with relevance + reason; raw rows stay intact."""
     for query in queries or []:
         if query.get("status") != "ok":
             continue
         source = "itunes" if query.get("source") == "itunes" else query.get("source")
+        about_games = bool(_GAME_WORDS.search("%s %s" % (idea or "", query.get("keyword") or "")))
         for item in query.get("items") or []:
             name, text = _row_text(source, item)
+            if source == "itunes" and item.get("genre") in GAME_GENRES and not about_games:
+                # "cafe inventory" returns cafe-management games with tens of thousands of ratings.
+                item["relevance"] = "unrelated"
+                item["relevance_reason"] = "a game (App Store genre %s); the idea is not a game" % item["genre"]
+                continue
             label, reason = classify_relevance(name, text, query.get("keyword") or "", idea)
             item["relevance"] = label
             item["relevance_reason"] = reason
