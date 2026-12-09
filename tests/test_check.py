@@ -1636,6 +1636,30 @@ class KoreanBaselineTests(unittest.TestCase):
         self.assertFalse(any("영수증 관리" in warning and "App Store" in warning for warning in report["warnings"]))
         self.assertNotEqual(report["verdict"]["confidence"], "high")
 
+    def test_a_high_confidence_korean_call_is_capped(self):
+        for ratings, expected in (({"경비 정리": 3000, "영수증 관리": 5000}, "medium"), ({"경비 정리": 334, "영수증 관리": 14245}, "low")):
+            with FakeProviders(itunes=self._itunes(ratings)), mock.patch.object(check, "confidence_for", return_value="high"):
+                report = check.build_report("경비 정리, 영수증 관리", ["경비 정리", "영수증 관리"], lang="ko", timeout=5)
+            self.assertEqual(report["verdict"]["confidence"], expected, ratings)
+
+    def test_zero_and_unknown_baselines(self):
+        def query(keyword, ratings):
+            return {"status": "ok", "country": "kr", "keyword": keyword,
+                    "items": [{"ratings": n, "relevance": "direct"} for n in ratings]}
+        alternatives = [query("영수증 관리", [14245])]
+        self.assertEqual(check.stronger_app_phrase("경비 정리", [query("경비 정리", [])], alternatives)[1:], (14245, 0))
+        self.assertIsNone(check.stronger_app_phrase("경비 정리", [query("경비 정리", [None])], alternatives))
+        self.assertIsNone(check.stronger_app_phrase("경비 정리", [query("경비 정리", [5])], [query("영수증 관리", [None])]))
+
+    def test_a_failed_comparison_search_is_reported(self):
+        def itunes(keyword, timeout=None, country="us", limit=20):
+            if keyword == "영수증 관리":
+                return failed_query("rate_limited", "itunes", keyword, "HTTP 429")
+            return self._itunes({"경비 정리": 334})(keyword, timeout, country, limit)
+        with FakeProviders(itunes=itunes):
+            report = check.build_report("경비 정리, 영수증 관리", ["경비 정리", "영수증 관리"], lang="ko", timeout=5)
+        self.assertTrue(any("영수증 관리" in w and "rate_limited" in w for w in report["warnings"]), report["warnings"])
+
     def test_english_ideas_do_not_search_other_phrases(self):
         with FakeProviders():
             report = check.build_report("receipt tracker", ["receipt tracker", "expense app"], lang="en", timeout=5)
@@ -1681,6 +1705,11 @@ class McpSummaryTests(unittest.TestCase):
         self.assertTrue(any("GITHUB_TOKEN" in note for note in notes))  # the rate-limit advice is there
         for note in notes:
             self.assertNotRegex(note, r"--[a-z]", note)
+
+    def test_wording_leaves_user_text_and_urls_alone(self):
+        import mcp_server
+
+        self.assertEqual(mcp_server.mcp_wording("a--b https://x.test/a--b --limit"), "a--b https://x.test/a--b limit")
 
     def test_huge_integers_are_input_errors(self):
         import mcp_server

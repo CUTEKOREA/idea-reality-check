@@ -119,6 +119,9 @@ def _write(payload):
 
 
 # check.py speaks in CLI flags (--limit, --cache-dir); MCP clients know argument names.
+CLI_FLAG = re.compile(
+    r"(?<![\w/-])--(keywords|lang|limit|max-keywords|timeout|deadline|cache-dir|dev|no-dev|json|pretty)\b(?![-/])"
+)
 MCP_WORDING = (
     ("or wait a minute and re-run with --cache-dir so answers that already worked are not fetched again",
      "or wait a minute and call again; answers that already worked are cached for this session"),
@@ -135,7 +138,8 @@ MCP_WORDING = (
 def mcp_wording(text):
     for cli, mcp in MCP_WORDING:
         text = text.replace(cli, mcp)
-    return re.sub(r"--([a-z][a-z-]*)", lambda match: match.group(1).replace("-", "_"), text)
+    # Only check.py's own flags, standing alone: an idea like "a--b" or a URL keeps its dashes.
+    return CLI_FLAG.sub(lambda match: match.group(1).replace("-", "_"), text)
 
 
 def _mcp_message(exc):

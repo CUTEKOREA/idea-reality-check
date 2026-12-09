@@ -1316,12 +1316,16 @@ STRONGER_PHRASE_FACTOR = 10
 
 
 def _max_related_ratings(queries):
-    ratings = [
-        item.get("ratings") or 0
-        for query in queries if query.get("status") == "ok"
-        for item in (query.get("items") or []) if item.get("relevance") != "unrelated"
-    ]
-    return max(ratings) if ratings else None
+    """Most ratings on a related app; 0 when the searches answered with no related app,
+    None when nothing answered or the answer omitted rating counts (unknown is not 0)."""
+    answered = [query for query in queries if query.get("status") == "ok"]
+    if not answered:
+        return None
+    related = [item for query in answered for item in (query.get("items") or []) if item.get("relevance") != "unrelated"]
+    known = [item["ratings"] for item in related if isinstance(item.get("ratings"), (int, float)) and not isinstance(item.get("ratings"), bool)]
+    if known:
+        return max(known)
+    return None if related else 0
 
 
 def stronger_app_phrase(primary, ios_queries, alternatives):
@@ -1978,6 +1982,18 @@ def build_report(
                 % (deadline, len(not_sent), ", ".join(not_sent)),
                 "부분 결과: --deadline %g초가 지나 요청 %d건을 보내지 않았습니다(%s). 그 가중치는 응답한 출처로 나눠 계산했습니다."
                 % (deadline, len(not_sent), ", ".join(not_sent)),
+            ),
+        )
+    failed_alternatives = [query for query in ios_alternatives if query.get("status") != "ok"]
+    if failed_alternatives:
+        warnings.insert(
+            0,
+            _t(
+                lang == "ko",
+                "The comparison App Store search for %s failed (%s), so whether another phrase names a bigger category was not fully checked."
+                % (", ".join('"%s"' % q.get("keyword") for q in failed_alternatives), ", ".join(sorted({str(q.get("status")) for q in failed_alternatives}))),
+                "비교용 App Store 검색 %s이(가) 실패해(%s) 다른 말이 더 큰 카테고리를 가리키는지 끝까지 확인하지 못했습니다."
+                % (", ".join("「%s」" % q.get("keyword") for q in failed_alternatives), ", ".join(sorted({str(q.get("status")) for q in failed_alternatives}))),
             ),
         )
     if stronger:  # inserted last so it leads the notes
