@@ -1914,7 +1914,10 @@ def build_report(
     if lang in ("ko", "both") and is_korean(primary):
         for kw in candidates:
             left = remaining()
-            if kw != primary and is_korean(kw) and " " in kw and (left is None or left > timeout):
+            # Korean is head-final: a phrase that sits before the baseline in the idea modifies it
+            # ("동네 카페" in "동네 카페 재고 관리"), so it is a niche of the idea, not another name for it.
+            modifier = bool(idea) and kw in idea and primary in idea and idea.index(kw) < idea.index(primary)
+            if kw != primary and not modifier and is_korean(kw) and " " in kw and (left is None or left > timeout):
                 ios_alternatives.append(call("appstore", itunes_query, kw, "kr", 20))
 
     annotate_relevance(gh_queries + hn_queries + ios_queries + ios_alternatives, idea or " ".join(candidates))

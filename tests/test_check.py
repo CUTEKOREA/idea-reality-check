@@ -1660,6 +1660,13 @@ class KoreanBaselineTests(unittest.TestCase):
             report = check.build_report("경비 정리, 영수증 관리", ["경비 정리", "영수증 관리"], lang="ko", timeout=5)
         self.assertTrue(any("영수증 관리" in w and "rate_limited" in w for w in report["warnings"]), report["warnings"])
 
+    def test_phrases_that_modify_the_baseline_are_not_compared(self):
+        # "동네 카페" found Naver Cafe (715,204 ratings) and flagged a wrong category.
+        with FakeProviders(itunes=self._itunes({"재고 관리": 180, "동네 카페": 715204, "카페 재고": 50000})):
+            report = check.build_report("동네 카페 재고 관리 앱", ["재고 관리", "카페 재고", "동네 카페"], lang="ko", timeout=5)
+        self.assertEqual(report["sources"]["appstore"]["other_phrases"], [])
+        self.assertFalse(any("715,204" in w for w in report["warnings"]))
+
     def test_english_ideas_do_not_search_other_phrases(self):
         with FakeProviders():
             report = check.build_report("receipt tracker", ["receipt tracker", "expense app"], lang="en", timeout=5)
