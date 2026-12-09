@@ -1662,7 +1662,8 @@ class GameAppTests(unittest.TestCase):
                      "Cafe Game Simulator", "Cooking Games for Kids", "Cafe Game 2"):
             self.assertTrue(check._named_game(name), name)
         for name in ("Game Plan Planner", "Gameday Tracker", "게임 플래너", "Endgame: Daily Planner",
-                     "Game Day Tracker & Planner", "Games & Puzzles Planner", None, ""):
+                     "Game Day Tracker & Planner", "Games & Puzzles Planner", None, "",
+                     "Scorekeeper for Board Games", "Board Games’ Scorekeeper", "Game 7.0 Stats"):
             self.assertFalse(check._named_game(name), name)
 
         def itunes(keyword, timeout=None, country="us", limit=20):
@@ -1673,16 +1674,19 @@ class GameAppTests(unittest.TestCase):
             report = check.build_report("daily planner", ["daily planner"], lang="en", timeout=5)
         self.assertNotEqual(report["sources"]["appstore"]["queries"][0]["items"][0]["relevance"], "unrelated")
 
-    def test_a_game_name_is_dropped_even_when_its_description_matches(self):
+    def test_an_exact_match_is_dropped_only_by_its_genre(self):
         def itunes(keyword, timeout=None, country="us", limit=20):
-            named = ios_item(name="Super Panda Cafe- Cooking Game", ratings=20000)
-            named.update(genre="Education", description="Cafe inventory activities")
-            genre = ios_item(name="Cafe Inventory", ratings=30000)
-            genre.update(genre="Games", description="Cafe inventory")
-            return ok_query("itunes", keyword, 2, [named, genre], country=country)
+            tool = ios_item(name="Scorekeeper for Board Games", ratings=12000)
+            tool.update(genre="Productivity", description="Scorekeeper to record scores and rounds")
+            curly = ios_item(name="Board Games’ Scorekeeper", ratings=500)
+            curly.update(genre="Productivity", description="Scorekeeper to record scores")
+            game = ios_item(name="Scorekeeper", ratings=30000)
+            game.update(genre="Games", description="Scorekeeper")
+            return ok_query("itunes", keyword, 3, [tool, curly, game], country=country)
         with FakeProviders(itunes=itunes):
-            report = check.build_report("cafe inventory app", ["cafe inventory"], lang="en", timeout=5)
-        self.assertEqual([i["relevance"] for i in report["sources"]["appstore"]["queries"][0]["items"]], ["unrelated", "unrelated"])
+            report = check.build_report("tabletop scorekeeper", ["scorekeeper"], lang="en", timeout=5)
+        self.assertEqual([i["relevance"] for i in report["sources"]["appstore"]["queries"][0]["items"]], ["direct", "direct", "unrelated"])
+        self.assertEqual(report["facts"]["ios_max_ratings"], 12000)
 
     def test_plural_function_words_and_particles_read_the_same(self):
         label = lambda name, phrase: check.classify_relevance(name, "", phrase, phrase)[0]
